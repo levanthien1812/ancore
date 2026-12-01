@@ -1,5 +1,7 @@
 "use client";
-import React, { useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
+import { Button } from "../ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { getTalkSessions } from "@/lib/actions/ai.actions";
 import { format } from "date-fns";
@@ -18,16 +20,18 @@ import { TalkSessionWithMessages, Message } from "@/lib/type";
 
 const TalkHistory = ({
   onContinue,
+  sessionId,
 }: {
   onContinue: (sessionId: string, messages: Message[]) => void;
+  sessionId?: string;
 }) => {
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(
-    null,
+    sessionId ?? null,
   );
 
   const { data: sessions, isLoading } = useQuery<TalkSessionWithMessages[]>({
-    queryKey: ["talkSessions"],
-    queryFn: () => getTalkSessions(),
+    queryKey: sessionId ? ["talkSessions", sessionId] : ["talkSessions"],
+    queryFn: () => getTalkSessions(sessionId),
   });
 
   // Group sessions by date
@@ -60,7 +64,7 @@ const TalkHistory = ({
     );
   }
 
-  if (!sessions || sessions.length === 0) {
+  if (!sessionId && (!sessions || sessions.length === 0)) {
     return (
       <div className="text-center py-10 text-muted-foreground rounded-[24px] shadow-[0px_4px_20px_0px_rgba(0,0,0,0.1)] border-dashed">
         No talk history found. Start a conversation to see it here!
@@ -70,6 +74,18 @@ const TalkHistory = ({
 
   return (
     <div className="flex flex-col gap-2 h-full custom-scrollbar-y pb-10">
+      {sessionId && (
+        <>
+          <Button asChild variant="outline" className="self-center">
+            <Link href="/talk?tab=history">Browse talk history</Link>
+          </Button>
+          {!sessions?.length && (
+            <p className="text-center text-muted-foreground">
+              Conversation unavailable.
+            </p>
+          )}
+        </>
+      )}
       {Object.keys(groupedSessions)
         .sort((a, b) => new Date(b).getTime() - new Date(a).getTime()) // Sort dates in descending order
         .map((dateKey) => (
