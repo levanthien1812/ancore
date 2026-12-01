@@ -10,7 +10,10 @@ import {
   NotebookPen,
   Mic,
   CalendarDays,
+  Ellipsis,
+  X,
 } from "lucide-react";
+import { Content as DialogContent } from "@radix-ui/react-dialog";
 import Link from "next/link";
 import React, { useMemo, useState, useEffect } from "react";
 import { signOutUser } from "@/lib/actions/user.actions";
@@ -23,6 +26,14 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogOverlay,
+  DialogPortal,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { getWordsToReviewCount } from "@/lib/actions/word.actions";
 
@@ -30,6 +41,7 @@ type SidebarItemConfig = {
   title: string;
   icon: React.ReactNode;
   path: string;
+  inMoreDrawer?: boolean;
   onDismiss?: () => void;
   onAccept?: () => void;
   popoverContent?: React.ReactNode;
@@ -55,30 +67,39 @@ const SidebarItem = React.memo(
       router.prefetch(item.path);
     };
 
+    const itemClassName = cn(
+      "flex-1 md:flex-none",
+      item.inMoreDrawer && "hidden md:block",
+    );
     const linkContent = (
       <Link
         href={item.path}
         onMouseEnter={handleMouseEnter}
+        aria-label={item.title}
+        aria-current={isActive ? "page" : undefined}
         className={cn(
           "flex flex-col md:flex-row justify-between items-center md:justify-center gap-0 md:gap-2 py-0.5 md:py-2 px-2 md:px-4 bg-white hover:bg-primary-2 hover:text-white transition-all ease-in duration-150 rounded-sm md:rounded-l-none md:rounded-r-md",
           isActive && "bg-primary-2 text-white",
         )}
       >
         <span className="">{item.icon}</span>
-        {open && (
-          <span className="md:w-[100px] text-center text-[10px] md:text-sm md:text-start">
-            {item.title}
-          </span>
-        )}
+        <span
+          className={cn(
+            "md:w-[100px] text-center text-[10px] md:text-sm md:text-start",
+            !open && "md:hidden",
+          )}
+        >
+          {item.title}
+        </span>
       </Link>
     );
 
     if (!showPopover) {
-      return <li className="flex-1 md:flex-none">{linkContent}</li>;
+      return <li className={itemClassName}>{linkContent}</li>;
     }
 
     return (
-      <li className="flex-1 md:flex-none">
+      <li className={itemClassName}>
         <Popover open={showPopover}>
           <PopoverTrigger asChild>{linkContent}</PopoverTrigger>
           <PopoverContent
@@ -118,6 +139,7 @@ SidebarItem.displayName = "SidebarItem";
 
 const Sidebar = () => {
   const [open, setOpen] = React.useState(true);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [popoverSide, setPopoverSide] = useState<"top" | "right">("right");
   const pathname = usePathname();
   const router = useRouter();
@@ -133,8 +155,9 @@ const Sidebar = () => {
 
   useEffect(() => {
     const handleResize = () => {
-      // Update side based on the 'md' breakpoint (768px)
-      setPopoverSide(window.innerWidth < 768 ? "top" : "right");
+      const isDesktop = window.matchMedia("(min-width: 48rem)").matches;
+      setPopoverSide(isDesktop ? "right" : "top");
+      if (isDesktop) setIsMoreOpen(false);
     };
     handleResize();
     window.addEventListener("resize", handleResize);
@@ -187,16 +210,19 @@ const Sidebar = () => {
         title: "Notes",
         icon: <NotebookPen width={22} />,
         path: "/notes",
+        inMoreDrawer: true,
       },
       {
         title: "Talk",
         icon: <Mic width={22} />,
         path: "/talk",
+        inMoreDrawer: true,
       },
       {
         title: "Activities",
         icon: <CalendarDays width={22} />,
         path: "/activities",
+        inMoreDrawer: true,
       },
     ];
   }, [handleAcceptNotification, handleDismissNotification]);
@@ -208,6 +234,11 @@ const Sidebar = () => {
     pathname !== "/review" &&
     totalWordsToReview > 0 &&
     !isReviewNotificationDismissed;
+
+  const isActivePath = (path: string) =>
+    path === "/" ? pathname === "/" : pathname.startsWith(path);
+  const moreItems = sidebarItems.filter((item) => item.inMoreDrawer);
+  const isMoreActive = moreItems.some((item) => isActivePath(item.path));
 
   return (
     <div className="w-full md:w-fit bg-white h-auto md:h-full shadow-md p-1 md:p-1.5 md:ps-0 sm:p-2 md:pt-8 md:pb-2 flex flex-row md:flex-col gap-2 group justify-between md:justify-start border-t md:border-t-0 md:border-r">
@@ -226,14 +257,65 @@ const Sidebar = () => {
             item={item}
             open={open}
             popoverSide={popoverSide}
-            showPopover={item.path === "/review" ? isReviewPopoverVisible : false}
-            isActive={
-              item.path === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.path)
+            showPopover={
+              item.path === "/review" ? isReviewPopoverVisible : false
             }
+            isActive={isActivePath(item.path)}
           />
         ))}
+        <li className="flex-1 md:hidden">
+          <Dialog open={isMoreOpen} onOpenChange={setIsMoreOpen}>
+            <DialogTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "flex w-full cursor-pointer flex-col items-center rounded-sm px-2 py-0.5 text-[10px] transition-colors hover:bg-primary-2 hover:text-white",
+                  (isMoreActive || isMoreOpen) && "bg-primary-2 text-white",
+                )}
+              >
+                <Ellipsis width={22} aria-hidden="true" />
+                More
+              </button>
+            </DialogTrigger>
+            <DialogPortal>
+              <DialogOverlay className="z-60 md:hidden" />
+              <DialogContent
+                aria-describedby={undefined}
+                className="fixed inset-x-0 bottom-0 z-60 max-h-dvh overflow-y-auto rounded-t-2xl bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg md:hidden motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=open]:slide-in-from-bottom motion-safe:data-[state=closed]:slide-out-to-bottom duration-200"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <DialogTitle>More</DialogTitle>
+                  <DialogClose asChild>
+                    <Button variant="ghost" size="icon" aria-label="Close More">
+                      <X aria-hidden="true" />
+                    </Button>
+                  </DialogClose>
+                </div>
+                <ul className="space-y-1">
+                  {moreItems.map((item) => {
+                    const isActive = isActivePath(item.path);
+                    return (
+                      <li key={item.path}>
+                        <Link
+                          href={item.path}
+                          onNavigate={() => setIsMoreOpen(false)}
+                          aria-current={isActive ? "page" : undefined}
+                          className={cn(
+                            "flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-primary-2 hover:text-white",
+                            isActive && "bg-primary-2 text-white",
+                          )}
+                        >
+                          {item.icon}
+                          {item.title}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </DialogContent>
+            </DialogPortal>
+          </Dialog>
+        </li>
       </ul>
       <div className="hidden sm:flex md:mt-auto justify-center items-center px-2 md:px-0">
         <form action={signOutUser}>
