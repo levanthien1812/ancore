@@ -7,18 +7,16 @@ import {
 } from "@/components/ui/carousel";
 import type { CarouselApi } from "@/components/ui/carousel";
 import { WordWithMeanings } from "../add-word/add-word-form";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { cn } from "@/lib/utils";
 import { updateReviewSession } from "@/lib/actions/review.actions";
-import {
-  handlePlayAudio,
-  handlePlayPronunciation,
-} from "@/lib/utils/handlePlayAudio";
+import { handlePlayPronunciation } from "@/lib/utils/handlePlayAudio";
 import { Button } from "../ui/button";
 import ReviewSummary from "./review-summary";
 import { StudySessionWithWordReviews } from "@/lib/type";
 import { ReviewPerformance } from "@prisma/client";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
+import { useIsMutating } from "@tanstack/react-query";
 
 const ReviewCarousel = ({
   words,
@@ -33,12 +31,15 @@ const ReviewCarousel = ({
   const [current, setCurrent] = useState(0);
   const [startTime] = useState(new Date());
   const [isPending, startTransition] = useTransition();
+  const isSavingWord =
+    useIsMutating({ mutationKey: ["updateWordReview"] }) > 0;
   const [sessionFinished, setSessionFinished] = useState(false);
   const [studySession, setStudySession] =
     useState<StudySessionWithWordReviews | null>(null);
   const { data: user } = useCurrentUser();
   const [reviewQueue, setReviewQueue] = useState(words);
   const reviewedWordIdsRef = useRef<Set<string>>(new Set());
+  const [reviewedCount, setReviewedCount] = useState(0);
 
   useEffect(() => {
     if (!api) {
@@ -113,6 +114,7 @@ const ReviewCarousel = ({
 
     reviewedWordIdsRef.current.add(currentWord.id);
     const wordsReviewedCount = reviewedWordIdsRef.current.size;
+    setReviewedCount(wordsReviewedCount);
 
     const isForgotten = performance === ReviewPerformance.Forgot;
     // Only allow words from the original batch to be re-queued.
@@ -150,24 +152,26 @@ const ReviewCarousel = ({
           wordsReviewedCount,
         });
         setStudySession(studySession);
+      } else {
+        onReviewMore();
+        return;
       }
-
-      const audio = new Audio("/sounds/victory-fanfare.mp3");
-      handlePlayAudio(audio);
 
       setSessionFinished(true);
     });
   };
 
-  const isAllWordsReviewed = useMemo(() => {
-    return current + 1 === reviewQueue.length;
-  }, [current, reviewQueue]);
+  const canViewSummary =
+    reviewedCount === words.length &&
+    (reviewQueue.length === words.length || current === reviewQueue.length - 1);
+  const canFinishEarly = reviewedCount > 0 && !canViewSummary;
 
   if (sessionFinished && studySession) {
     return (
       <ReviewSummary studySession={studySession} onReviewMore={onReviewMore} />
     );
   }
+  if (sessionFinished) return null;
   if (words.length === 0) return null;
 
   return (
@@ -207,14 +211,19 @@ const ReviewCarousel = ({
         <p className="text-white text-sm">
           {current + 1} of {reviewQueue.length}
         </p>
-        {isAllWordsReviewed && (
+        {(canFinishEarly || canViewSummary) && (
           <Button
             onClick={handleFinishSession}
             isLoading={isPending}
+            disabled={isPending || isSavingWord}
             variant="outline"
             size={"sm"}
           >
-            {isPending ? "Saving..." : "Finish Session"}
+            {isPending
+              ? "Saving..."
+              : canViewSummary
+                ? "View Summary"
+                : "Finish Session"}
           </Button>
         )}
       </div>
