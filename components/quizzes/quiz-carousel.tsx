@@ -22,10 +22,36 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { handlePlayAudio } from "@/lib/utils/handlePlayAudio";
+import QuizCelebration from "./quiz-celebration";
+import type { ProficiencyResult } from "@/components/shared/proficiency-results";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
 
-type RetryPhase = "idle" | "prompt" | "retrying" | "done";
+type RetryPhase = "idle" | "celebrating" | "prompt" | "retrying" | "done";
+
+type AnswerProficiencySnapshot = {
+  recordedAt: string;
+  results: ProficiencyResult[];
+};
+
+function getQuizProficiency(answers: QuizWithAnswers["quizAnswers"]) {
+  const savedAnswers = answers.filter((answer) => !answer.isUnreached);
+  const snapshots = savedAnswers
+    .flatMap(({ proficiencyResults }) =>
+      proficiencyResults ? [proficiencyResults as AnswerProficiencySnapshot] : [],
+    )
+    .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+  const words = new Map<string, ProficiencyResult>();
+  for (const { results } of snapshots) {
+    for (const result of results) {
+      const first = words.get(result.id);
+      words.set(result.id, first ? { ...first, after: result.after } : result);
+    }
+  }
+  return {
+    results: [...words.values()],
+    isPartial: snapshots.length < savedAnswers.length,
+  };
+}
 
 const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
   const [api, setApi] = useState<CarouselApi>();
@@ -67,6 +93,7 @@ const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
   }, [api]);
 
   const handleNext = useCallback(() => {
+    if (isPending || finalQuiz) return;
     if (api?.canScrollNext()) {
       api.scrollNext();
     } else {
@@ -83,26 +110,14 @@ const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
           const updatedResult = await logQuizResult(quizId, durationSeconds);
           if (updatedResult) {
             setFinalQuiz(updatedResult);
-            // Check if retry should be offered
-            const retryEligible = updatedResult.quizAnswers.filter(
-              (a) => a.isWrong || a.isSkipped,
-            );
-            if (retryEligible.length === 0) {
-              setRetryPhase("done");
-              const audio = new Audio("/sounds/victory-fanfare.mp3");
-              handlePlayAudio(audio);
-              return;
-            }
-            if (user?.settings?.allowRetry) {
-              setRetryPhase("prompt");
-            }
+            setRetryPhase("celebrating");
           }
         });
       } else {
         toast.error("Could not save quiz results. Quiz ID is missing.");
       }
     }
-  }, [api, quiz.quizAnswers, startTime, user?.settings?.allowRetry]);
+  }, [api, finalQuiz, isPending, quiz.quizAnswers, startTime]);
 
   // --- Retry eligible answers (wrong + skipped from the completed quiz) ---
   const retryAnswers =
@@ -119,15 +134,30 @@ const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
 
   const handleDeclineRetry = () => {
     setRetryPhase("done");
-    const audio = new Audio("/sounds/victory-fanfare.mp3");
-    handlePlayAudio(audio);
   };
 
   const handleRetryComplete = () => {
     setRetryPhase("done");
-    const audio = new Audio("/sounds/victory-fanfare.mp3");
-    handlePlayAudio(audio);
   };
+
+  if (finalQuiz && retryPhase === "celebrating") {
+    const { correctAnswers, totalQuestions } = finalQuiz;
+    const { results, isPartial } = getQuizProficiency(finalQuiz.quizAnswers);
+    return (
+      <>
+        <QuizSummary quiz={finalQuiz} />
+        <QuizCelebration
+          correctAnswers={correctAnswers}
+          totalQuestions={totalQuestions}
+          results={results}
+          isPartial={isPartial}
+          onDone={() =>
+            setRetryPhase(user?.settings?.allowRetry && retryAnswers.length ? "prompt" : "done")
+          }
+        />
+      </>
+    );
+  }
 
   // --- Render: retry round ---
   if (retryPhase === "retrying" && retryAnswers.length > 0) {
@@ -144,12 +174,10 @@ const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
     return <QuizSummary quiz={finalQuiz} />;
   }
 
-  if (quiz.quizAnswers.length === 0) return null;
-
-  return (
-    <div className="h-full space-y-1 flex flex-col">
-      {/* Retry prompt dialog — shown over the summary while phase === "prompt" */}
-      {retryPhase === "prompt" && finalQuiz && (
+  if (retryPhase === "prompt" && finalQuiz) {
+    return (
+      <>
+        <QuizSummary quiz={finalQuiz} />
         <AlertDialog open>
           <AlertDialogContent className="max-w-sm">
             <AlertDialogHeader>
@@ -205,9 +233,14 @@ const QuizCarousel = ({ quiz }: { quiz: QuizWithAnswers }) => {
             </div>
           </AlertDialogContent>
         </AlertDialog>
-      )}
+      </>
+    );
+  }
 
-      {/* The AlertDialog is not needed as useBeforeUnload handles browser-native prompts */}
+  if (quiz.quizAnswers.length === 0) return null;
+
+  return (
+    <div className="h-full space-y-1 flex flex-col">
       <div className="flex gap-1">
         {quiz.quizAnswers.map((_, index) => (
           <div

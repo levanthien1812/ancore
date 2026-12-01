@@ -514,27 +514,29 @@ export const updateQuizAnswer = async (
   userAnswer: string | null,
   isCorrect: boolean,
 ) =>
-  authenticationAction(async (userId) => {
-    const isSkipped = userAnswer === null;
+  authenticationAction((userId) =>
+    prisma.$transaction(async (tx) => {
+      const isSkipped = userAnswer === null;
 
-    const answer = await prisma.quizAnswer.update({
-      where: { id: answerId, quiz: { userId } },
-      data: {
-        userAnswer,
-        isCorrect: isSkipped ? false : isCorrect,
-        isWrong: isSkipped ? false : !isCorrect,
-        isSkipped,
-        isUnreached: false,
-      },
-      include: {
-        quizQuestion: { include: { words: { include: { meanings: true } } } },
-      },
-    });
+      const answer = await tx.quizAnswer.update({
+        where: { id: answerId, quiz: { userId } },
+        data: {
+          userAnswer,
+          isCorrect: isSkipped ? false : isCorrect,
+          isWrong: isSkipped ? false : !isCorrect,
+          isSkipped,
+          isUnreached: false,
+        },
+        include: {
+          quizQuestion: {
+            include: { words: { where: { userId }, orderBy: { id: "asc" } } },
+          },
+        },
+      });
 
-    // --- Mastery Level Update Algorithm ---
-    const questionWords = answer?.quizQuestion?.words;
-    if (questionWords && questionWords.length > 0) {
-      for (const word of questionWords) {
+      // --- Mastery Level Update Algorithm ---
+      const results = [];
+      for (const word of answer.quizQuestion.words) {
         let newMasteryLevel = word.masteryLevel;
         let newProficiencyScore = word.proficiencyScore;
 
@@ -568,8 +570,13 @@ export const updateQuizAnswer = async (
           newMasteryLevel !== word.masteryLevel ||
           newProficiencyScore !== word.proficiencyScore
         ) {
-          await prisma.word.update({
-            where: { id: word.id },
+          await tx.word.update({
+            where: {
+              id: word.id,
+              userId,
+              masteryLevel: word.masteryLevel,
+              proficiencyScore: word.proficiencyScore,
+            },
             data: {
               masteryLevel: newMasteryLevel,
               proficiencyScore: newProficiencyScore,
@@ -578,9 +585,22 @@ export const updateQuizAnswer = async (
             },
           });
         }
+        results.push({
+          id: word.id,
+          word: word.word,
+          before: word.masteryLevel,
+          after: newMasteryLevel,
+        });
       }
-    }
-  });
+
+      await tx.quizAnswer.update({
+        where: { id: answer.id },
+        data: {
+          proficiencyResults: { recordedAt: new Date().toISOString(), results },
+        },
+      });
+    }),
+  );
 
 export const logQuizResult = async (quizId: string, durationSeconds: number) =>
   authenticationAction(async (userId) => {
@@ -687,10 +707,10 @@ export const getQuiz = async (quizId: string) =>
     return quiz;
   });
 
-export const getRecentQuizzes = async () =>
+export const getRecentQuizzes = async (quizId?: string) =>
   authenticationAction(async (userId) => {
     const quizzes = await prisma.quiz.findMany({
-      where: { userId },
+      where: { userId, id: quizId },
       orderBy: { createdAt: "desc" },
     });
 

@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import Link from "next/link";
 
 type QuizStatusCount = {
   status: QuizStatusUI;
@@ -13,15 +14,15 @@ type QuizStatusCount = {
   label: QuizStatusLabel;
 };
 
-const RecentQuizzes = () => {
+const RecentQuizzes = ({ quizId }: { quizId?: string }) => {
   const [statusFilter, setStatusFilter] = useState(QuizStatusUI.ALL);
   const [selectedDate, setSelectedDate] = useState("");
   const [visibleCount, setVisibleCount] = useState(5);
 
   const { data: recentQuizzes, isLoading } = useQuery({
-    queryKey: ["recentQuizzes"],
+    queryKey: quizId ? ["recentQuizzes", quizId] : ["recentQuizzes"],
     queryFn: async () => {
-      const quizzes = await getRecentQuizzes();
+      const quizzes = await getRecentQuizzes(quizId);
       return quizzes;
     },
   });
@@ -48,6 +49,24 @@ const RecentQuizzes = () => {
     return (
       <div className="text-center text-muted-foreground p-8">
         Loading quizzes...
+      </div>
+    );
+  }
+
+  if (quizId) {
+    const quiz = recentQuizzes?.[0];
+    return (
+      <div className="flex flex-col gap-4 p-2 sm:p-4">
+        <Button asChild variant="outline" className="self-center">
+          <Link href="/quizzes?tab=history">Browse recent quizzes</Link>
+        </Button>
+        {quiz ? (
+          <QuizCard quiz={quiz} />
+        ) : (
+          <p className="text-center text-muted-foreground">
+            Quiz result unavailable.
+          </p>
+        )}
       </div>
     );
   }

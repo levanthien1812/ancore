@@ -54,6 +54,7 @@ const QuestionCard = ({
   const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const audioCorrectRef = useRef<HTMLAudioElement | null>(null);
   const audioWrongRef = useRef<HTMLAudioElement | null>(null);
+  const savingAnswerRef = useRef(false);
 
   useEffect(() => {
     audioCorrectRef.current = new Audio("/sounds/correct-answer-sound.mp3");
@@ -85,7 +86,10 @@ const QuestionCard = ({
     [question.answer, question.type],
   );
 
-  const { mutate: updateQuizAnswerMutation } = useMutation({
+  const {
+    mutateAsync: updateQuizAnswerMutation,
+    isPending: isSavingAnswer,
+  } = useMutation({
     mutationFn: async (data: {
       userAnswer: string | null;
       isCorrect: boolean;
@@ -101,8 +105,29 @@ const QuestionCard = ({
       : ["updateQuizAnswer", answerId],
   });
 
+  const saveAnswer = useCallback(
+    async (answer: string | null, isCorrect: boolean) => {
+      if (savingAnswerRef.current) return false;
+      savingAnswerRef.current = true;
+      try {
+        await updateQuizAnswerMutation({ userAnswer: answer, isCorrect });
+        return true;
+      } catch {
+        toast.error("Could not save your answer. Please try again.");
+        return false;
+      } finally {
+        savingAnswerRef.current = false;
+      }
+    },
+    [updateQuizAnswerMutation],
+  );
+
+  const showAnswerFeedback =
+    isRetryMode ||
+    user?.settings?.showResultsMode === QuizResultMode.AfterEachQuestion;
+
   const handleCheckAnswer = useCallback(
-    (isTimeout: boolean = false) => {
+    async (isTimeout = false) => {
       const answer = isTimeout ? selectedAnswer || null : selectedAnswer;
       if (!isTimeout && !selectedAnswer) {
         toast.warning("Please select an answer or finish your answer first.");
@@ -110,53 +135,31 @@ const QuestionCard = ({
       }
 
       const isCorrect = computeIsCorrect(answer);
+      if (!(await saveAnswer(answer, isCorrect))) return;
 
-      // Update UI immediately — no need to wait for the server
-      if (
-        isRetryMode ||
-        user?.settings?.showResultsMode === QuizResultMode.AfterEachQuestion
-      ) {
+      if (showAnswerFeedback) {
         if (isCorrect) {
           handlePlayAudio(audioCorrectRef.current!);
         } else {
           handlePlayAudio(audioWrongRef.current!);
         }
-        setLocalIsCorrect(isCorrect);
-        setIsAnswered(true);
       }
-
-      // Fire-and-forget: persist to DB in the background
-      updateQuizAnswerMutation({ userAnswer: answer, isCorrect });
+      setLocalIsCorrect(isCorrect);
+      setIsAnswered(true);
+      if (!showAnswerFeedback && !isTimeout) onNext();
     },
-    [
-      selectedAnswer,
-      computeIsCorrect,
-      isRetryMode,
-      user?.settings?.showResultsMode,
-      updateQuizAnswerMutation,
-    ],
+    [selectedAnswer, computeIsCorrect, onNext, saveAnswer, showAnswerFeedback],
   );
 
-  const handleSkip = useCallback(() => {
+  const handleSkip = useCallback(async () => {
+    if (!(await saveAnswer(null, false))) return;
     setSelectedAnswer(null);
-    if (isRetryMode) {
-      // In retry mode, skip goes directly to next without showing result
-      updateQuizAnswerMutation({ userAnswer: null, isCorrect: false });
+    setLocalIsCorrect(false);
+    setIsAnswered(true);
+    if (isRetryMode || !showAnswerFeedback) {
       onNext();
-    } else {
-      updateQuizAnswerMutation({ userAnswer: null, isCorrect: false });
-      if (
-        user?.settings?.showResultsMode !== QuizResultMode.AfterEachQuestion
-      ) {
-        onNext();
-      }
     }
-  }, [
-    isRetryMode,
-    onNext,
-    updateQuizAnswerMutation,
-    user?.settings?.showResultsMode,
-  ]);
+  }, [isRetryMode, onNext, saveAnswer, showAnswerFeedback]);
 
   useEffect(() => {
     // If the card is not active, ensure timer is stopped and reset
@@ -176,39 +179,26 @@ const QuestionCard = ({
 
   useEffect(() => {
     if (isActive && !isAnswered && timeLimit > 0 && timeLeft <= 0) {
-      handleCheckAnswer(true);
+      void handleCheckAnswer(true);
     }
   }, [isActive, isAnswered, timeLimit, timeLeft, handleCheckAnswer]);
 
   const progressWidth = timeLimit > 0 ? (timeLeft / timeLimit) * 100 : 0;
 
   const handleSubmit = useCallback(() => {
+    if (isFinalizing || savingAnswerRef.current) return;
     if (!isAnswered) {
-      handleCheckAnswer();
-      // In retry mode, always show the result (like AfterEachQuestion);
-      // in AtTheEnd mode without retry, move immediately
-      if (
-        !isRetryMode &&
-        user?.settings?.showResultsMode === QuizResultMode.AtTheEnd
-      ) {
-        onNext();
-      }
+      void handleCheckAnswer();
     } else {
       onNext();
     }
-  }, [
-    handleCheckAnswer,
-    isAnswered,
-    isRetryMode,
-    onNext,
-    user?.settings?.showResultsMode,
-  ]);
+  }, [handleCheckAnswer, isAnswered, isFinalizing, onNext]);
 
   // Handle keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" && isAnswered && isActive) {
-        onNext();
+        handleSubmit();
       }
       // Press "Enter" to submit
       if (e.key === "Enter" && !isAnswered && isActive) {
@@ -218,7 +208,7 @@ const QuestionCard = ({
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onNext, isAnswered, handleSubmit, isActive]);
+  }, [isAnswered, handleSubmit, isActive]);
 
   const questionBody = () => {
     switch (question.type) {
@@ -300,6 +290,7 @@ const QuestionCard = ({
                 type="button"
                 variant={"outline"}
                 onClick={handleSkip}
+                disabled={isSavingAnswer || isFinalizing}
                 className="w-full"
                 size={"lg"}
               >
@@ -313,10 +304,10 @@ const QuestionCard = ({
                 <Button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={!selectedAnswer || isFinalizing}
+                  disabled={!selectedAnswer || isSavingAnswer || isFinalizing}
                   className="w-full"
                   size={"lg"}
-                  isLoading={isFinalizing}
+                  isLoading={isSavingAnswer || isFinalizing}
                 >
                   Check Answer
                 </Button>
@@ -329,8 +320,8 @@ const QuestionCard = ({
                 onClick={handleSubmit}
                 className="w-full"
                 size={"lg"}
-                disabled={selectedAnswer?.length === 0 || isFinalizing}
-                isLoading={isFinalizing}
+                disabled={(!isAnswered && selectedAnswer?.length === 0) || isSavingAnswer || isFinalizing}
+                isLoading={isSavingAnswer || isFinalizing}
               >
                 {!isLastQuestion
                   ? isRetryMode
