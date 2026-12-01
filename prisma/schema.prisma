@@ -246,6 +246,7 @@ model QuizAnswer {
   retried             Boolean      @default(false)
   userAnswerRetry     String?
   isCorrectAfterRetry Boolean?     @default(false)
+  proficiencyResults  Json?
 
   @@unique([quizQuestionId, quizId])
 }

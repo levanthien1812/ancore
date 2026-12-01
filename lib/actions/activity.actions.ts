@@ -9,7 +9,6 @@ import {
   startOfDay,
   endOfDay,
 } from "date-fns";
-import React from "react";
 
 export interface DailyActivity {
   date: string; // YYYY-MM-DD
@@ -121,7 +120,8 @@ export interface ActivityItem {
   id: string;
   type: "word_added" | "review_session" | "quiz" | "conversation";
   title: string;
-  description: React.ReactNode;
+  description: string;
+  descriptionWords?: string[];
   createdAt: string;
   metadata: Record<string, unknown>;
 }
@@ -174,7 +174,8 @@ export const getDailyActivities = async (date: string) =>
       id: session.id,
       type: "review_session",
       title: "Review Session",
-      description: `Reviewed: ${session.reviews.map((review) => review.word.word).join(", ")}`,
+      description: "Reviewed:",
+      descriptionWords: session.reviews.map((review) => review.word.word),
       createdAt: (session.completedAt ?? new Date()).toISOString(),
       metadata: {
         durationSeconds: session.durationSeconds,
@@ -207,7 +208,10 @@ export const getDailyActivities = async (date: string) =>
           id: quiz.id,
           type: "quiz" as const,
           title: "Quiz",
-          description: `Scored ${quiz.correctAnswers}/${quiz.totalQuestions} questions: ${quizAnswers.map((answer) => answer.quizQuestion.words.map((w) => w.word).join(", ")).join(", ")}`,
+          description: `Scored ${quiz.correctAnswers}/${quiz.totalQuestions} questions:`,
+          descriptionWords: quizAnswers.flatMap((answer) =>
+            answer.quizQuestion.words.map((word) => word.word),
+          ),
           createdAt: (quiz.completedAt ?? quiz.createdAt).toISOString(),
           metadata: {
             correctAnswers: quiz.correctAnswers,
