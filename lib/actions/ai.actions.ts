@@ -122,10 +122,10 @@ export const getChatResponse = async (
     return { success: true, data: JSON.parse(content) };
   }, null);
 
-export const getTalkSessions = async () =>
+export const getTalkSessions = async (sessionId?: string) =>
   authenticationAction(async (userId) => {
     return await prisma.talkSession.findMany({
-      where: { userId },
+      where: { userId, id: sessionId },
       include: {
         messages: {
           orderBy: { createdAt: "asc" },

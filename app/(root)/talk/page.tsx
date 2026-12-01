@@ -1,12 +1,19 @@
 "use client";
-import React, { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import TalkHistory from "@/components/talk/talk-history";
 import TalkInterface from "@/components/talk/talk-interface";
 import { Message } from "@/lib/type";
 
-const TalkPage = () => {
-  const [activeTab, setActiveTab] = useState("chat");
+const TalkTabs = ({
+  initialTab,
+  historySessionId,
+}: {
+  initialTab: string;
+  historySessionId?: string;
+}) => {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [selectedMessages, setSelectedMessages] = useState<Message[] | null>(
     null,
   );
@@ -55,11 +62,33 @@ const TalkPage = () => {
         </TabsContent>
 
         <TabsContent value="history" className="flex-1 overflow-hidden">
-          <TalkHistory onContinue={handleContinueSession} />
+          <TalkHistory
+            sessionId={historySessionId}
+            onContinue={handleContinueSession}
+          />
         </TabsContent>
       </Tabs>
     </div>
   );
 };
+
+const TalkPageContent = () => {
+  const searchParams = useSearchParams();
+  const initialTab = searchParams.get("tab") === "history" ? "history" : "chat";
+  const historySessionId = searchParams.get("sessionId") || undefined;
+  return (
+    <TalkTabs
+      key={`${initialTab}:${historySessionId ?? ""}`}
+      initialTab={initialTab}
+      historySessionId={historySessionId}
+    />
+  );
+};
+
+const TalkPage = () => (
+  <Suspense>
+    <TalkPageContent />
+  </Suspense>
+);
 
 export default TalkPage;
