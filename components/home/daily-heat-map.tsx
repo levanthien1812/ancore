@@ -1,5 +1,6 @@
 "use client";
 import { useState, useMemo } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   getMonthlyActivity,
@@ -285,6 +286,11 @@ const DailyHeatMap = () => {
                     ) : (
                       <p className="text-gray-600 text-xs px-2">No activity</p>
                     )}
+                    <Button asChild variant="outline" size="sm" className="w-full">
+                      <Link href={`/activities?date=${dateKey}`}>
+                        View activities
+                      </Link>
+                    </Button>
                   </PopoverContent>
                 </Popover>
               );

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   getDailyActivities,
@@ -109,13 +110,27 @@ function todayString(): string {
 }
 
 export default function ActivitiesClient() {
-  const [selectedDate, setSelectedDate] = useState<string>(todayString());
+  const searchParams = useSearchParams();
   const [selectedTypes, setSelectedTypes] =
     useState<ActivityTypeFilter[]>(ALL_TYPES);
   const [datePopoverOpen, setDatePopoverOpen] = useState(false);
 
   const today = todayString();
+  const dateParam = searchParams.get("date");
+  const selectedDate =
+    dateParam &&
+    /^\d{4}-\d{2}-\d{2}$/.test(dateParam) &&
+    format(parseLocalDate(dateParam), "yyyy-MM-dd") === dateParam
+      ? dateParam
+      : today;
   const isViewingToday = selectedDate === today;
+  const canGoToNextDay = selectedDate < today;
+
+  const setSelectedDate = (date: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("date", date);
+    window.history.pushState(null, "", url);
+  };
 
   const { data: activities, isLoading } = useQuery({
     queryKey: [QUERY_KEY.GET_DAILY_ACTIVITIES, selectedDate],
@@ -135,7 +150,7 @@ export default function ActivitiesClient() {
   };
 
   const handleNextDay = () => {
-    if (isViewingToday) return;
+    if (!canGoToNextDay) return;
     const next = addDays(parseLocalDate(selectedDate), 1);
     setSelectedDate(format(next, "yyyy-MM-dd"));
   };
@@ -232,7 +247,7 @@ export default function ActivitiesClient() {
             size="icon"
             className="h-8 w-8 rounded-xl disabled:opacity-30"
             onClick={handleNextDay}
-            disabled={isViewingToday}
+            disabled={!canGoToNextDay}
             title="Next day"
           >
             <ChevronRight width={18} height={18} />
