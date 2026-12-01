@@ -1,5 +1,6 @@
 "use client";
 import React from "react";
+import Link from "next/link";
 import { CheckCircle, ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +19,7 @@ import { format } from "date-fns";
 import { Badge } from "../ui/badge";
 import { QUERY_KEY } from "@/lib/constants/queryKey";
 
-const ReviewHistory = () => {
+const ReviewHistory = ({ sessionId }: { sessionId?: string }) => {
   const [open, setOpen] = React.useState(false);
   const [date, setDate] = React.useState<Date | undefined>(new Date());
   const [currentMonth, setCurrentMonth] = React.useState<Date>(new Date());
@@ -27,14 +28,15 @@ const ReviewHistory = () => {
     {
       queryFn: async () => {
         if (!date) return;
-        const response = await getStudySessions(date);
+        const response = await getStudySessions(date, sessionId);
         return response;
       },
-      queryKey: [QUERY_KEY.GET_STUDY_SESSIONS, date],
+      queryKey: [QUERY_KEY.GET_STUDY_SESSIONS, sessionId ?? date],
     },
   );
 
   const { data: datesWithSessions = [] } = useQuery({
+    enabled: !sessionId,
     queryFn: async () => {
       const response = await getStudySessionsByMonth(
         currentMonth.getFullYear(),
@@ -62,33 +64,39 @@ const ReviewHistory = () => {
 
   return (
     <div className="flex flex-col gap-3 rounded-[24px] shadow-[0px_4px_20px_0px_rgba(0,0,0,0.1)] p-2 sm:p-4 h-full">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            id="date"
-            className="w-full max-w-[360px] justify-between font-normal mx-auto"
-          >
-            {date ? date.toLocaleDateString() : "Select date"}
-            <ChevronDownIcon />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-auto overflow-hidden p-0" align="center">
-          <Calendar
-            mode="single"
-            selected={date}
-            captionLayout="dropdown"
-            month={currentMonth}
-            onMonthChange={setCurrentMonth}
-            onSelect={(date) => {
-              setDate(date);
-              setOpen(false);
-            }}
-            modifiers={modifiers}
-            modifiersClassNames={modifiersClassNames}
-          />
-        </PopoverContent>
-      </Popover>
+      {sessionId ? (
+        <Button asChild variant="outline" className="self-center">
+          <Link href="/review?tab=history">Browse review history</Link>
+        </Button>
+      ) : (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              id="date"
+              className="w-full max-w-[360px] justify-between font-normal mx-auto"
+            >
+              {date ? date.toLocaleDateString() : "Select date"}
+              <ChevronDownIcon />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-auto overflow-hidden p-0" align="center">
+            <Calendar
+              mode="single"
+              selected={date}
+              captionLayout="dropdown"
+              month={currentMonth}
+              onMonthChange={setCurrentMonth}
+              onSelect={(date) => {
+                setDate(date);
+                setOpen(false);
+              }}
+              modifiers={modifiers}
+              modifiersClassNames={modifiersClassNames}
+            />
+          </PopoverContent>
+        </Popover>
+      )}
       {isFetchingStudySessions && <div className="text-center">Loading...</div>}
       {!isFetchingStudySessions &&
         studySessions &&
@@ -116,7 +124,7 @@ const ReviewHistory = () => {
         !isFetchingStudySessions &&
         (!studySessions || studySessions.length === 0) && (
           <p className="text-center text-muted-foreground text-lg">
-            No review logs found
+            {sessionId ? "Review session unavailable." : "No review logs found"}
           </p>
         )}
       {!date && (

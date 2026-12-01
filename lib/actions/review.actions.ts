@@ -200,12 +200,14 @@ export const updateReviewSession = async (
     return session;
   });
 
-export const getStudySessions = async (date: Date) =>
+export const getStudySessions = async (date: Date, sessionId?: string) =>
   authenticationAction(async (userId) => {
     const sessions = await prisma.studySession.findMany({
       where: {
         userId,
-        completedAt: dateFilter(date),
+        ...(sessionId
+          ? { id: sessionId, completedAt: { not: null } }
+          : { completedAt: dateFilter(date) }),
       },
       include: {
         reviews: {
@@ -386,6 +388,12 @@ async function calculateReviewStreak(
 
   return { currentStreak, bestStreak };
 }
+
+export const getCurrentReviewStreak = async () =>
+  authenticationAction(async (userId) => {
+    const { currentStreak } = await calculateReviewStreak(userId);
+    return currentStreak;
+  }, 0);
 
 // Helper to process review sessions and extract metrics
 interface ReviewMetrics {

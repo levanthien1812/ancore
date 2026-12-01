@@ -18,6 +18,7 @@ const ReviewTabsWrapper = ({ count, activeTab }: ReviewTabsWrapperProps) => {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const sessionId = searchParams.get("sessionId") || undefined;
 
   const handleTabChange = (value: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -43,13 +44,13 @@ const ReviewTabsWrapper = ({ count, activeTab }: ReviewTabsWrapperProps) => {
           Statictics
         </TabsTrigger>
       </TabsList>
-      <TabsContent value="start" className="flex-1 bg-white">
+      <TabsContent value="start" className="flex-1">
         <ReviewIntro count={count} />
       </TabsContent>
-      <TabsContent value="history" className="flex-1 bg-white">
-        <ReviewHistory />
+      <TabsContent value="history" className="flex-1">
+        <ReviewHistory key={sessionId} sessionId={sessionId} />
       </TabsContent>
-      <TabsContent value="statistics" className="flex-1 bg-white">
+      <TabsContent value="statistics" className="flex-1">
         <ReviewStats />
       </TabsContent>
     </Tabs>
