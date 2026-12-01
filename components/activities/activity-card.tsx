@@ -1,14 +1,9 @@
 "use client";
-import { Fragment, useState, useTransition } from "react";
-import Link from "next/link";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import WordDialog from "@/components/word-card/word-dialog";
-import { getWord } from "@/lib/actions/word.actions";
-import type { WordWithMeanings } from "@/components/add-word/add-word-form";
 import { ActivityItem } from "@/lib/actions/activity.actions";
+import { MasteryLevel } from "@/lib/constants/enums";
 import { cn } from "@/lib/utils";
 import { BookOpen, Star, CircleQuestionMark, Mic } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { format, parseISO } from "date-fns";
 
 const masteryColors: Record<string, string> = {
@@ -50,40 +45,6 @@ type Props = {
 
 export default function ActivityCard({ item }: Props) {
   const time = format(parseISO(item.createdAt), "h:mm a");
-  const [word, setWord] = useState<WordWithMeanings | null>(null);
-  const [isLoadingWord, startLoadingWord] = useTransition();
-
-  const openWordDetails = () => {
-    startLoadingWord(async () => {
-      try {
-        const result = await getWord(item.id);
-        if (result) {
-          setWord(result);
-          return;
-        }
-      } catch {
-        toast.error("Could not load word details.");
-        return;
-      }
-      toast.error("This word is no longer available.");
-    });
-  };
-
-  const id = encodeURIComponent(item.id);
-  const historyLinks = {
-    review_session: {
-      href: `/review?tab=history&sessionId=${id}`,
-      label: "View review",
-    },
-    quiz: {
-      href: `/quizzes?tab=history&quizId=${id}`,
-      label: "View quiz result",
-    },
-    conversation: {
-      href: `/talk?tab=history&sessionId=${id}`,
-      label: "View conversation",
-    },
-  };
 
   const typeConfig = {
     word_added: {
@@ -257,40 +218,10 @@ export default function ActivityCard({ item }: Props) {
         {item.description && (
           <p className="text-xs sm:text-sm text-gray-600 mt-1 line-clamp-2 leading-relaxed">
             {item.description}
-            {item.descriptionWords?.map((word, index) => (
-              <Fragment key={index}>
-                {index === 0 ? " " : ", "}
-                <mark className="rounded-sm bg-amber-100 px-0.5 font-semibold text-gray-900">
-                  {word}
-                </mark>
-              </Fragment>
-            ))}
           </p>
         )}
 
         {renderChips()}
-        {item.type === "word_added" ? (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              className="mt-2"
-              onClick={openWordDetails}
-              isLoading={isLoadingWord}
-            >
-              View word details
-            </Button>
-            {word && (
-              <WordDialog word={word} open onOpenChange={() => setWord(null)} />
-            )}
-          </>
-        ) : (
-          <Button asChild variant="outline" size="sm" className="mt-2">
-            <Link href={historyLinks[item.type].href}>
-              {historyLinks[item.type].label}
-            </Link>
-          </Button>
-        )}
       </div>
     </div>
   );
