@@ -71,37 +71,41 @@ const Pagination = <TData,>({
           <Button
             variant="outline"
             size="sm"
+            aria-label="First page"
             onClick={() => table.firstPage()}
             disabled={!table.getCanPreviousPage()}
           >
             <ChevronFirst width={14} />
-            First
+            <span className="hidden md:inline">First</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
+            aria-label="Previous page"
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
           >
             <ChevronLeft width={14} />
-            Previous
+            <span className="hidden md:inline">Previous</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
+            aria-label="Next page"
             onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}
           >
-            Next
+            <span className="hidden md:inline">Next</span>
             <ChevronRight width={14} />
           </Button>
           <Button
             variant="outline"
             size="sm"
+            aria-label="Last page"
             onClick={() => table.lastPage()}
             disabled={!table.getCanNextPage()}
           >
-            Last
+            <span className="hidden md:inline">Last</span>
             <ChevronLast width={14} />
           </Button>
         </div>
