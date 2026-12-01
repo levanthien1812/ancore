@@ -42,7 +42,7 @@ const QuizzesTabsWrapper = ({
         />
       </TabsContent>
       <TabsContent value="history" className="bg-white">
-        <RecentQuizzes />
+        <RecentQuizzes quizId={searchParams.get("quizId") || undefined} />
       </TabsContent>
     </Tabs>
   );
