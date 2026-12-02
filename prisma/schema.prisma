@@ -35,6 +35,7 @@ model User {
   studySessions StudySession[]
   accounts      Account[]
   sessions      Session[]
+  mobileSessions MobileSession[]
   quiz          Quiz[]
   notes         Note[]
   talks         TalkSession[]
@@ -94,6 +95,28 @@ model Session {
 
   createdAt DateTime @default(now()) @db.Timestamp(6)
   updatedAt DateTime @updatedAt
+}
+
+model MobileSession {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialVersion String
+  refreshHash     String   @unique
+  accessHash      String   @unique
+  expiresAt       DateTime
+  accessExpiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model MobileAuthRateLimit {
+  key       String   @id
+  attempts  Int      @default(1)
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }
 
 model VerificationToken {

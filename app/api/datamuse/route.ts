@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { suggestWords } from "@/lib/words/datamuse";
 
 export interface DatamuseSuggestedWord {
   word: string;
@@ -12,9 +13,5 @@ export async function GET(request: Request) {
   if (!word || word.trim().length === 0) {
     return new Response("No word provided", { status: 400 });
   }
-  const res = await fetch(`https://api.datamuse.com/sug?s=${word.trim()}`);
-  const data = await res.json();
-  const suggestedWords = data.map((item: DatamuseSuggestedWord) => item.word);
-
-  return NextResponse.json(suggestedWords, { status: 200 });
+  return NextResponse.json(await suggestWords(word), { status: 200 });
 }

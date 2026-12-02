@@ -3,6 +3,7 @@ export const resetPasswordTemplate = (info: {
   email: string;
   resetPasswordUrl: string;
   tokenExpiresIn: number;
+  mobileResetCode?: string;
 }) => {
   return `
     <div style="background-color: #f8fafc; padding: 40px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; line-height: 1.6;">
@@ -40,6 +41,11 @@ export const resetPasswordTemplate = (info: {
             <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">If the button doesn't work, copy and paste this link into your browser:</p>
             <a href="${info.resetPasswordUrl}" style="font-size: 12px; color: #3b82f6; word-break: break-all; text-decoration: underline;">${info.resetPasswordUrl}</a>
           </div>
+
+          ${info.mobileResetCode ? `
+          <p style="font-size: 14px; color: #374151;">To reset in the Ancore app, paste this code on the Reset password screen:</p>
+          <p style="font-family: monospace; overflow-wrap: anywhere;">${info.mobileResetCode}</p>
+          ` : ""}
 
           <!-- Divider -->
           <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 28px 0;" />
