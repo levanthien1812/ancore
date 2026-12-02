@@ -14,20 +14,16 @@ import {
 import { prisma } from "@/db/prisma";
 import { compare, hashSync } from "bcrypt-ts-edge";
 import { revalidatePath } from "next/cache";
-import { User, UserLevel, UserSettings } from "@prisma/client";
+import { UserLevel, UserSettings } from "@prisma/client";
 import { authenticationAction, catchAsyncAuthAction } from "./_helpers";
-import { resend } from "../resend";
-import { emailVerificationTemplate } from "../email-templates/email-verification";
 import { redirect } from "next/navigation";
 import {
-  generateResetPasswordToken,
-  generateVerificationToken,
-} from "../utils/generate-token";
-import { resetPasswordTemplate } from "../email-templates/reset-password-template";
-import { createHash } from "crypto";
-import { add } from "date-fns";
-import { INITIAL_USER_SETTINGS } from "../constants/initial-values";
-import { UserProfile } from "../type";
+  registerAccount,
+  requestPasswordReset,
+  resendAccountVerification,
+  resetAccountPassword,
+  verifyAccountEmail,
+} from "@/lib/auth/account";
 
 export const signInWithCredentials = async (
   prevState: unknown,
@@ -56,56 +52,17 @@ export const signUpWithCredentials = async (
   formData: FormData,
 ) =>
   catchAsyncAuthAction(async () => {
-    const user = signUpFormSchema.parse({
+    const input = signUpFormSchema.parse({
       email: formData.get("email"),
       name: formData.get("name"),
       password: formData.get("password"),
       confirmPassword: formData.get("confirm-password"),
     });
 
-    if (await prisma.user.findUnique({ where: { email: user.email } })) {
-      return {
-        success: false,
-        message: "User already exists",
-      };
+    if (!(await registerAccount(input))) {
+      return { success: false, message: "User already exists" };
     }
-
-    const createdUser = await prisma.user.create({
-      data: {
-        email: user.email,
-        name: user.name,
-        password: hashSync(user.password),
-      },
-    });
-
-    const verificationToken = generateVerificationToken();
-
-    const createdEmailToken = await prisma.verifyEmailToken.create({
-      data: {
-        token: verificationToken.hash,
-        userId: createdUser.id,
-        expiresAt: add(new Date(), {
-          minutes: Number(process.env.EMAIL_TOKEN_EXPIRES_IN || 60),
-        }),
-      },
-    });
-
-    try {
-      await sendEmailVerification(createdUser, verificationToken.token);
-    } catch (error) {
-      console.error(error);
-
-      await prisma.verifyEmailToken.delete({
-        where: { id: createdEmailToken.id },
-      });
-
-      return {
-        success: false,
-        message: "Failed to send verification email. Please try again later.",
-      };
-    }
-
-    redirect(`/verify-email?email=${createdUser.email}`);
+    redirect(`/verify-email?email=${encodeURIComponent(input.email)}`);
   });
 
 export const updateUserOnboarding = async (
@@ -141,116 +98,24 @@ export const updateUserOnboarding = async (
 
 export const forgotPassword = async (prevState: unknown, formData: FormData) =>
   catchAsyncAuthAction(async () => {
-    const user = forgotPasswordFormSchema.parse({
-      email: formData.get("email"),
-    });
-
-    const existingUser = await prisma.user.findUnique({
-      where: { email: user.email },
-    });
-
-    if (!existingUser) {
-      return {
-        success: false,
-        message: "User doesn't exist!",
-      };
+    const { email } = forgotPasswordFormSchema.parse({ email: formData.get("email") });
+    if (!(await requestPasswordReset(email))) {
+      return { success: false, message: "User doesn't exist!" };
     }
-
-    const resetToken = generateResetPasswordToken();
-
-    const createdResetToken = await prisma.resetPasswordToken.create({
-      data: {
-        userId: existingUser.id,
-        token: resetToken.hash,
-        expiresAt: add(new Date(), {
-          minutes: Number(process.env.RESET_TOKEN_EXPIRES_IN || 5),
-        }),
-      },
-    });
-
-    try {
-      await sendResetPasswordEmail(existingUser, resetToken.token);
-    } catch (error) {
-      console.error(error);
-
-      await prisma.resetPasswordToken.delete({
-        where: { id: createdResetToken.id },
-      });
-
-      return {
-        success: false,
-        message: "Failed to send reset password email. Please try again later.",
-      };
-    }
-
     return {
       success: true,
-      message:
-        "If an account with that email exists, we've sent you a password reset link.",
+      message: "If an account with that email exists, we've sent you a password reset link.",
     };
   });
 
-export const resendVerificationEmail = async (formData: FormData) => {
-  const email = formData.get("email") as string;
-
-  if (!email) {
-    return {
-      success: false,
-      message: "Email is required",
-    };
-  }
-
-  const existingUser = await prisma.user.findUnique({
-    where: { email: email },
+export const resendVerificationEmail = async (formData: FormData) =>
+  catchAsyncAuthAction(async () => {
+    const { email } = forgotPasswordFormSchema.parse({ email: formData.get("email") });
+    if (!(await resendAccountVerification(email))) {
+      return { success: false, message: "Email verification is unavailable for this account." };
+    }
+    return { success: true, message: "Verification email sent successfully" };
   });
-
-  if (!existingUser) {
-    return {
-      success: false,
-      message: "User not found",
-    };
-  }
-  console.log(existingUser);
-
-  if (existingUser.emailVerified) {
-    return {
-      success: false,
-      message: "Email already verified",
-    };
-  }
-
-  const verificationToken = generateVerificationToken();
-
-  const createdEmailToken = await prisma.verifyEmailToken.create({
-    data: {
-      token: verificationToken.hash,
-      userId: existingUser.id,
-      expiresAt: add(new Date(), {
-        minutes: Number(process.env.EMAIL_TOKEN_EXPIRES_IN || 60),
-      }),
-    },
-  });
-
-  try {
-    await sendEmailVerification(existingUser, verificationToken.token);
-  } catch (error) {
-    console.error(error);
-
-    await prisma.verifyEmailToken.delete({
-      where: { id: createdEmailToken.id },
-    });
-
-    return {
-      success: false,
-      message: "Failed to send verification email. Please try again later.",
-    };
-  }
-
-  return {
-    success: true,
-    message: "Verification email sent successfully",
-  };
-};
 
 export const verifyEmail = async (prevState: unknown, formData: FormData) =>
   catchAsyncAuthAction(async () => {
@@ -258,54 +123,14 @@ export const verifyEmail = async (prevState: unknown, formData: FormData) =>
       email: formData.get("email"),
       token: formData.get("token"),
     });
-
-    const existingUser = await prisma.user.findUnique({
-      where: { email: email },
-    });
-
-    if (!existingUser) {
-      return {
-        success: false,
-        message: "User not found",
-      };
+    const result = await verifyAccountEmail(email, token);
+    if (result === "limited") {
+      return { success: false, message: "Too many attempts. Try again in a few minutes." };
     }
-    if (existingUser.emailVerified) {
-      return {
-        success: false,
-        message: "Email already verified",
-      };
+    if (result !== "verified") {
+      return { success: false, message: "Invalid or expired verification token" };
     }
-
-    const verificationToken = await prisma.verifyEmailToken.findUnique({
-      where: {
-        token: createHash("sha256").update(token).digest("hex"),
-      },
-    });
-
-    if (!verificationToken) {
-      return {
-        success: false,
-        message: "Invalid or expired verification token",
-      };
-    }
-
-    await prisma.user.update({
-      where: { id: existingUser.id },
-      data: {
-        emailVerified: true,
-      },
-    });
-
-    await createInitialSetting(existingUser.id);
-
-    await prisma.verifyEmailToken.delete({
-      where: { id: verificationToken.id },
-    });
-
-    return {
-      success: true,
-      message: "Email verified successfully",
-    };
+    return { success: true, message: "Email verified successfully" };
   });
 
 export const resetPassword = async (prevState: unknown, formData: FormData) =>
@@ -315,31 +140,12 @@ export const resetPassword = async (prevState: unknown, formData: FormData) =>
       confirmPassword: formData.get("confirmPassword"),
       token: formData.get("token"),
     });
-
-    const existingToken = await prisma.resetPasswordToken.findUnique({
-      where: {
-        token: createHash("sha256").update(token).digest("hex"),
-      },
-    });
-
-    if (!existingToken || existingToken.expiresAt < new Date()) {
-      return {
-        success: false,
-        message: "Invalid or expired reset token",
-      };
+    if (!(await resetAccountPassword(token, password))) {
+      return { success: false, message: "Invalid or expired reset token" };
     }
-
-    await prisma.user.update({
-      where: { id: existingToken.userId },
-      data: {
-        password: hashSync(password),
-      },
-    });
-
     return {
       success: true,
-      message:
-        "Password reset successfully. You can now sign in with your new password.",
+      message: "Password reset successfully. You can now sign in with your new password.",
     };
   });
 
@@ -364,22 +170,6 @@ export const enableWordOfTheDay = async () =>
     });
     return { success: true, message: "Word of the day enabled." };
   });
-
-export const createInitialSetting = async (userId: string) => {
-  const exist = await prisma.userSettings.findUnique({
-    where: { userId: userId },
-  });
-  if (exist) {
-    return { success: false, message: "Settings already exist." };
-  }
-  await prisma.userSettings.create({
-    data: {
-      userId: userId,
-      ...INITIAL_USER_SETTINGS,
-    },
-  });
-  return { success: true, message: "Settings created." };
-};
 
 export const saveUserSettings = async (
   prevState: unknown,
@@ -462,61 +252,6 @@ export const updateUserSettingsByField = async (
     revalidatePath("/settings");
   }, null);
 
-export const sendEmailVerification = async (user: User, token: string) => {
-  try {
-    const { data, error } = await resend.emails.send({
-      from: `Ancore <${process.env.RESEND_FROM_EMAIL}>`,
-      to: user.email,
-      subject: `Verify your email address, ${user.name || "Learner"}!`,
-      html: emailVerificationTemplate({
-        userName: user.name || "Learner",
-        email: user.email,
-        token: token,
-        tokenExpiresIn: Number(process.env.VERIFY_TOKEN_EXPIRES_IN || 5),
-      }),
-    });
-
-    if (error) {
-      console.error(`Resend API error for ${user.email}:`, error);
-      throw new Error(`Resend API error for ${user.email}`);
-    } else if (data) {
-      console.log(`Email sent to ${user.email}:`, data.id);
-    }
-  } catch (err) {
-    console.error(err);
-    throw new Error(
-      `Network error sending email verification to ${user.email}:`,
-    );
-  }
-};
-
-export const sendResetPasswordEmail = async (user: User, token: string) => {
-  try {
-    const { data, error } = await resend.emails.send({
-      from: `Ancore <${process.env.RESEND_FROM_EMAIL}>`,
-      to: user.email,
-      subject: "Reset your password",
-      html: resetPasswordTemplate({
-        userName: user.name || "Learner",
-        email: user.email,
-        resetPasswordUrl: `${process.env.NEXT_PUBLIC_APP_URL}/reset-password?token=${token}`,
-        tokenExpiresIn: Number(process.env.RESET_TOKEN_EXPIRES_IN || 5),
-      }),
-    });
-
-    if (error) {
-      console.error(`Resend API error for ${user.email}:`, error);
-      throw new Error(`Resend API error for ${user.email}`);
-    } else if (data) {
-      console.log(`Email sent to ${user.email}:`, data.id);
-    }
-  } catch (err) {
-    throw new Error(
-      `Network error sending reset password email to ${user.email}:`,
-    );
-  }
-};
-
 export const saveProfile = async (prevState: unknown, formData: FormData) =>
   authenticationAction(async (userId) => {
     const user = await prisma.user.findUnique({
@@ -579,7 +314,7 @@ export const saveProfile = async (prevState: unknown, formData: FormData) =>
 
     const isEmailChanged = rest.email !== user.email;
 
-    await prisma.user.update({
+    const save = prisma.user.update({
       where: { id: userId },
       data: {
         ...rest,
@@ -587,6 +322,16 @@ export const saveProfile = async (prevState: unknown, formData: FormData) =>
         ...(newPassword ? { password: hashSync(newPassword) } : {}),
       },
     });
+    if (isEmailChanged || newPassword) {
+      await prisma.$transaction([
+        save,
+        prisma.verifyEmailToken.deleteMany({ where: { userId } }),
+        prisma.resetPasswordToken.deleteMany({ where: { userId } }),
+        prisma.mobileSession.deleteMany({ where: { userId } }),
+      ]);
+    } else {
+      await save;
+    }
     revalidatePath("/profile");
     return { success: true, message: "Profile saved successfully." };
   });

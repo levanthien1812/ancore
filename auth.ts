@@ -1,8 +1,7 @@
 import CredentialsProvider from "next-auth/providers/credentials";
 import NextAuth, { NextAuthConfig } from "next-auth";
-import { prisma } from "./db/prisma";
 import AuthConfig from "./auth.config";
-import { compareSync } from "bcrypt-ts-edge";
+import { checkCredentials } from "./lib/auth/credentials";
 
 export const config = {
   ...AuthConfig,
@@ -13,31 +12,15 @@ export const config = {
         password: { type: "password" },
       },
       async authorize(credentials) {
-        if (credentials === null) {
-          return null;
+        if (!credentials) return null;
+        const { email, password } = credentials;
+        if (typeof email !== "string" || typeof password !== "string") return null;
+        const result = await checkCredentials(email, password);
+        if (result.status === "invalid") {
+          throw new Error(result.exists ? "Incorrect password" : "Email does not exist");
         }
-
-        const user = await prisma.user.findFirst({
-          where: {
-            email: credentials.email as string,
-          },
-        });
-
-        if (user === null) {
-          throw new Error("Email does not exist");
-        }
-
-        if (user.password) {
-          if (!compareSync(credentials.password as string, user.password)) {
-            throw new Error("Incorrect password");
-          }
-        }
-
-        if (!user.emailVerified) {
-          throw new Error("Please verify your email");
-        }
-
-        return user;
+        if (result.status === "unverified") throw new Error("Please verify your email");
+        return result.user;
       },
     }),
   ],

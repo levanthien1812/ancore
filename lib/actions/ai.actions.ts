@@ -1,10 +1,9 @@
 "use server";
+import { checkQuotaForUser, recordAIUsage } from "@/lib/words/ai-quota";
 import openai from "../openai";
 import { prisma } from "@/db/prisma";
 import { buildGetAiResponsePrompt } from "../ai-prompts/get-ai-response";
 import {
-  DEFAULT_DAILY_AI_REQUEST,
-  DEFAULT_MONTHLY_AI_REQUEST,
   MAXIMUM_TOKENS_IN_AI_RESPONSE,
 } from "../constants/constant";
 import { authenticationAction } from "./_helpers";
@@ -136,64 +135,9 @@ export const getTalkSessions = async (sessionId?: string) =>
   }, []);
 
 export const updateAIUsage = async (amount: number) =>
-  authenticationAction(async (userId) => {
-    const aiQuota = await prisma.aIQuota.findFirst({
-      where: { userId },
-    });
-    if (!aiQuota) {
-      await prisma.aIQuota.create({
-        data: {
-          userId,
-          dailyUsed: amount,
-          monthlyUsed: amount,
-          dailyLimit: DEFAULT_DAILY_AI_REQUEST,
-          monthlyLimit: DEFAULT_MONTHLY_AI_REQUEST,
-          dailyResetAt: new Date(),
-          monthlyResetAt: new Date(),
-        },
-      });
-    } else {
-      const resetDate = new Date();
-      resetDate.setDate(resetDate.getDate() - 1);
-      if (aiQuota.dailyResetAt < resetDate) {
-        aiQuota.dailyUsed = 0;
-        aiQuota.dailyResetAt = new Date();
-      }
-      if (aiQuota.monthlyResetAt < resetDate) {
-        aiQuota.monthlyUsed = 0;
-        aiQuota.monthlyResetAt = new Date();
-      }
-
-      await prisma.aIQuota.update({
-        where: { userId },
-        data: {
-          dailyUsed: aiQuota.dailyUsed + amount,
-          monthlyUsed: aiQuota.monthlyUsed + amount,
-        },
-      });
-    }
-    return { success: true };
-  }, null);
+  authenticationAction((userId) => recordAIUsage(userId, amount), null);
 
 export const checkAIRequestLimit = async () =>
-  authenticationAction(
-    async (userId) => {
-      const aiQuota = await prisma.aIQuota.findUnique({
-        where: { userId },
-      });
-      if (!aiQuota) {
-        return { success: true };
-      }
-      if (
-        aiQuota.dailyUsed >= aiQuota.dailyLimit ||
-        aiQuota.monthlyUsed >= aiQuota.monthlyLimit
-      ) {
-        return {
-          success: false,
-          message: "Daily or monthly AI request limit reached.",
-        };
-      }
-      return { success: true };
-    },
-    { success: false, message: "Daily or monthly AI request limit reached." },
-  );
+  authenticationAction(checkQuotaForUser, {
+    success: false, message: "Daily or monthly AI request limit reached.",
+  });

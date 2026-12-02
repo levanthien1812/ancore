@@ -1,4 +1,6 @@
 "use server";
+import { changeWord, changeWords, findOwnedWord, findWordByText, findWords, listWords, removeWords, storeWord } from "@/lib/words/library";
+import { autofillWord } from "@/lib/words/autofill";
 import { prisma } from "@/db/prisma";
 import { saveWordSchema } from "../validators";
 import { revalidatePath } from "next/cache";
@@ -6,91 +8,26 @@ import { formatInTimeZone } from "date-fns-tz";
 import { MasteryLevel } from "../constants/enums";
 import { WordFitler, WordsCountByPeriod, Period } from "../type";
 import { defaultWordsCountByMasteryLevel } from "../constants/initial-values";
-import { AIWordMeaning, User, Word, WordMeaning } from "@prisma/client";
+import { Word, WordMeaning } from "@prisma/client";
 import { toBoolean } from "../utils/to-boolean";
-import { buildWordAutofillPrompt } from "../ai-prompts/word-autofill";
-import { fillWordWithAi } from "@/app/services/fill-word-with-ai";
 import { authenticationAction, settingsAction } from "./_helpers";
 import { buildWordOfTheDayPrompt } from "../ai-prompts/word-of-the-day";
 import { generateWordOfTheDayWithAI } from "@/app/services/generate-word-of-the-day-with-ai";
 import {
-  DEFAULT_PROFICIENCY_SCORE_BY_MASTERY_LEVEL,
   DEFAULT_WORDS_PER_REVIEW,
   NOTABLE_WORDS_LIMIT,
 } from "../constants/constant";
-import { getReviewPlan } from "../utils/distribution";
+import { countByMastery, countDueWords, selectReviewWords } from "@/lib/review/queue";
 import { shuffleArray } from "../utils/shuffle-array";
 import { checkAIRequestLimit, updateAIUsage } from "./ai.actions";
 
-export const getWordListByFilter = async (wordFilter: WordFitler) =>
-  authenticationAction(
-    async (userId) => {
-      const where = {
-        userId,
-        ...(wordFilter.masteryLevel && {
-          masteryLevel: wordFilter.masteryLevel,
-        }),
-        ...(wordFilter.tags &&
-          wordFilter.tags.length > 0 && {
-            AND: wordFilter.tags.map((tag) => ({
-              tags: {
-                contains: tag,
-                mode: "insensitive" as const,
-              },
-            })),
-          }),
-      };
-
-      const [words, totalCount] = await Promise.all([
-        prisma.word.findMany({
-          where,
-          skip: (wordFilter.page - 1) * wordFilter.limit,
-          take: wordFilter.limit,
-          orderBy: {
-            createdAt: "desc",
-          },
-          include: {
-            meanings: true,
-          },
-        }),
-        prisma.word.count({ where }),
-      ]);
-
-      return { words, totalCount };
-    },
-    { words: [], totalCount: 0 },
-  );
+export const getWordListByFilter = async (filter: WordFitler) =>
+  authenticationAction((userId) => listWords(userId, filter), { words: [], totalCount: 0 });
 
 export const getAllWords = async (filter?: Partial<WordFitler>) =>
-  authenticationAction(async (userId) => {
-    const where = {
-      userId,
-      ...(filter?.masteryLevel && {
-        masteryLevel: filter.masteryLevel,
-      }),
-      ...(filter?.tags &&
-        filter.tags.length > 0 && {
-          AND: filter.tags.map((tag) => ({
-            tags: {
-              contains: tag,
-              mode: "insensitive" as const,
-            },
-          })),
-        }),
-    };
-
-    const words = await prisma.word.findMany({
-      where,
-      orderBy: {
-        createdAt: "desc",
-      },
-      include: {
-        meanings: true,
-      },
-    });
-
-    return words;
-  }, []);
+  authenticationAction((userId) => findWords(userId, {
+    masteryLevel: filter?.masteryLevel, tags: filter?.tags,
+  }), []);
 
 export const getRecentWords = async () =>
   authenticationAction(async (userId) => {
@@ -137,47 +74,13 @@ export const getNotableWords = async () =>
   }, []);
 
 export const getWord = async (id: string) =>
-  authenticationAction(async (userId) => {
-    return await prisma.word.findFirst({
-      where: {
-        id,
-        userId,
-      },
-      include: {
-        meanings: true,
-      },
-    });
-  });
+  authenticationAction((userId) => findOwnedWord(userId, id));
 
 export const updateWord = async (id: string, data: Partial<Word>) =>
   authenticationAction(async (userId) => {
-    // Ensure ownership before updating
-    const existingWord = await prisma.word.findFirst({
-      where: { id, userId },
-    });
-
-    if (!existingWord) {
-      return null;
-    }
-
-    const dataToUpdate = { ...data };
-
-    if (
-      dataToUpdate.masteryLevel &&
-      existingWord.masteryLevel !== dataToUpdate.masteryLevel
-    ) {
-      dataToUpdate.proficiencyScore =
-        DEFAULT_PROFICIENCY_SCORE_BY_MASTERY_LEVEL[dataToUpdate.masteryLevel];
-    }
-
-    const updatedData = await prisma.word.update({
-      where: {
-        id,
-      },
-      data: dataToUpdate,
-    });
-    revalidatePath("/words");
-    return updatedData;
+    const word = await changeWord(userId, id, data);
+    if (word) revalidatePath("/words");
+    return word;
   });
 
 export const saveWord = async (prevState: unknown, formData: FormData) =>
@@ -201,65 +104,9 @@ export const saveWord = async (prevState: unknown, formData: FormData) =>
       };
     }
 
-    const { meanings: meaningData, ...wordData } = validatedFields.data;
-
-    if (wordId) {
-      const existingWord = await prisma.word.findFirst({
-        where: { id: wordId, userId },
-      });
-
-      if (!existingWord) {
-        return {
-          success: false,
-          message: "Word not found or permission denied.",
-        };
-      }
-
-      await prisma.$transaction([
-        prisma.word.update({
-          where: { id: wordId },
-          data: {
-            ...wordData,
-            proficiencyScore:
-              DEFAULT_PROFICIENCY_SCORE_BY_MASTERY_LEVEL[wordData.masteryLevel],
-          },
-        }),
-        prisma.wordMeaning.deleteMany({ where: { wordId } }),
-        prisma.wordMeaning.createMany({
-          data: meaningData.map((meaning) => ({
-            ...meaning,
-            wordId: wordId,
-          })),
-        }),
-      ]);
-    } else {
-      const word = await prisma.word.create({
-        data: {
-          ...wordData,
-          userId,
-        },
-      });
-
-      await prisma.wordMeaning.createMany({
-        data: meaningData.map((meaning) => ({ ...meaning, wordId: word.id })),
-      });
-
-      if (word) {
-        const now = new Date();
-        const initialInterval = 1;
-
-        await prisma.wordReview.create({
-          data: {
-            userId: word.userId,
-            wordId: word.id,
-            completedAt: null,
-            intervalDays: initialInterval,
-            scheduledAt: new Date(now.setDate(now.getDate() + initialInterval)),
-          },
-        });
-      }
+    if (!(await storeWord(userId, wordId, validatedFields.data))) {
+      return { success: false, message: "Word not found or permission denied." };
     }
-
     revalidatePath("/words");
 
     return { success: true, message: "Word saved successfully." };
@@ -316,26 +163,7 @@ function calculateStreak(uniqueDays: { day: Date }[]): number {
   return streak;
 }
 
-export const getWordsCountPerMasteryLevel = async () =>
-  authenticationAction(async (userId) => {
-    const wordsCount = await prisma.word.groupBy({
-      by: ["masteryLevel"],
-      where: {
-        userId,
-      },
-      _count: {
-        masteryLevel: true,
-      },
-    });
-
-    return wordsCount.reduce(
-      (acc, cur) => {
-        acc[cur.masteryLevel] = cur._count.masteryLevel;
-        return acc;
-      },
-      { ...defaultWordsCountByMasteryLevel },
-    );
-  });
+export const getWordsCountPerMasteryLevel = async () => authenticationAction(countByMastery);
 
 export const getLearnStreak = async () =>
   authenticationAction(async (userId) => {
@@ -550,124 +378,16 @@ export const getBestDay = async () =>
     };
   });
 
-export const getWordsToReview = async (
-  limit: number = DEFAULT_WORDS_PER_REVIEW,
-) =>
-  settingsAction(async (userId, settings) => {
-    const wordsByMasteryLevel = await getWordsCountPerMasteryLevel();
-    const distributions = getReviewPlan(
-      settings.includeWordLevels,
-      limit,
-      wordsByMasteryLevel,
-    );
+export const getWordsToReview = async (limit: number = DEFAULT_WORDS_PER_REVIEW) =>
+  settingsAction((userId, settings) => selectReviewWords(userId, settings, limit));
 
-    const reviewsResult = await Promise.all(
-      distributions.map(async (dist) => {
-        const reviews = await prisma.wordReview.groupBy({
-          by: ["wordId"],
-          where: {
-            userId,
-            scheduledAt: {
-              lte: new Date(),
-            },
-            completedAt: null,
-            word: {
-              masteryLevel: dist.level,
-            },
-          },
-          _min: {
-            scheduledAt: true,
-          },
-          orderBy: {
-            _min: {
-              scheduledAt: "asc",
-            },
-          },
-          take: dist.count,
-        });
-        return reviews;
-      }),
-    );
-
-    const totalReviews = reviewsResult.flat();
-    const uniqueWordIds = totalReviews.map((item) => item.wordId);
-    if (uniqueWordIds.length === 0) {
-      return [];
-    }
-
-    // 2. Fetch the actual word details for these unique wordIds
-    const words = await prisma.word.findMany({
-      where: {
-        id: {
-          in: uniqueWordIds,
-        },
-      },
-      include: { meanings: true },
-    });
-    // console.log(words.map((w) => ({ word: w.word, level: w.masteryLevel })));
-
-    return shuffleArray(words);
-  });
-
-export const getWordsToReviewCount = async () =>
-  settingsAction(async (userId, settings) => {
-    const reviews = await prisma.wordReview.groupBy({
-      by: ["wordId"],
-      where: {
-        userId,
-        scheduledAt: {
-          lte: new Date(), // Count all words due today or in the past
-        },
-        completedAt: null, // Exclude completed sessions
-        word: {
-          masteryLevel: {
-            in: settings.includeWordLevels,
-          },
-        },
-      },
-      _min: {
-        scheduledAt: true,
-      },
-    });
-
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-
-    let dueToday = 0;
-    let dueInPast = 0;
-
-    for (const item of reviews) {
-      if (item._min.scheduledAt && item._min.scheduledAt < startOfToday) {
-        dueInPast++;
-      } else {
-        dueToday++;
-      }
-    }
-
-    return {
-      dueToday,
-      dueInPast,
-    };
-  });
+export const getWordsToReviewCount = async () => settingsAction(countDueWords);
 
 export const deleteWords = async (prevState: unknown, formData: FormData) =>
   authenticationAction(async (userId) => {
     const wordIds = formData.getAll("ids") as string[];
 
-    await prisma.$transaction([
-      prisma.wordMeaning.deleteMany({
-        where: { wordId: { in: wordIds } },
-      }),
-      prisma.wordReview.deleteMany({
-        where: { wordId: { in: wordIds } },
-      }),
-      prisma.word.deleteMany({
-        where: {
-          id: { in: wordIds },
-          userId,
-        },
-      }),
-    ]);
+    await removeWords(userId, wordIds);
 
     revalidatePath("/words");
 
@@ -690,13 +410,7 @@ export const bulkUpdateWords = async (prevState: unknown, formData: FormData) =>
       return { success: false, message: "No updates provided." };
     }
 
-    await prisma.word.updateMany({
-      where: {
-        id: { in: wordIds },
-        userId,
-      },
-      data,
-    });
+    await changeWords(userId, wordIds, data);
 
     revalidatePath("/words");
 
@@ -704,91 +418,12 @@ export const bulkUpdateWords = async (prevState: unknown, formData: FormData) =>
   });
 
 export const checkWordExists = async (word: string) =>
-  authenticationAction(
-    async (userId) => {
-      const trimmed = word?.trim().toLowerCase();
-      if (!trimmed) return null;
-
-      const existingWord = await prisma.word.findFirst({
-        where: {
-          userId,
-          word: trimmed,
-        },
-        include: {
-          meanings: true,
-        },
-      });
-
-      return existingWord;
-    },
-    null,
-  );
+  authenticationAction((userId) => word?.trim() ? findWordByText(userId, word) : Promise.resolve(null), null);
 
 export const fillWithAI = async (
   word: string,
-  additionalInfo?: {
-    pos?: string;
-    avoidMeanings?: string[];
-    relatedTo?: string;
-  },
-) =>
-  authenticationAction(async (userId) => {
-    if (!additionalInfo || Object.keys(additionalInfo).length === 0) {
-      const existingWord = await prisma.aIWord.findFirst({
-        where: {
-          word: word.toLowerCase(),
-        },
-        include: { meanings: true },
-      });
-      if (existingWord) return existingWord;
-    }
-
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-
-    const result = await checkAIRequestLimit();
-    if (!result.success) {
-      return null;
-    }
-
-    const prompt = buildWordAutofillPrompt(
-      word,
-      user as User,
-      additionalInfo?.pos,
-      additionalInfo?.avoidMeanings,
-      additionalInfo?.relatedTo,
-    );
-
-    const data = await fillWordWithAi(prompt);
-
-    if (data) {
-      await updateAIUsage(1);
-    }
-
-    if (data && (!additionalInfo || Object.keys(additionalInfo).length === 0)) {
-      try {
-        if (!data.meanings || data.meanings.length === 0) {
-          return null;
-        }
-
-        // Save data to AIWord
-        const aiWord = await prisma.aIWord.create({
-          data: {
-            word: data.word,
-          },
-        });
-
-        await prisma.aIWordMeaning.createMany({
-          data: data.meanings.map(
-            (meaning) => ({ ...meaning, aiWordId: aiWord.id }) as AIWordMeaning,
-          ),
-        });
-      } catch (error) {
-        return null;
-      }
-    }
-
-    return data;
-  });
+  additionalInfo?: Parameters<typeof autofillWord>[2],
+) => authenticationAction((userId) => autofillWord(userId, word, additionalInfo));
 
 export const getWordOfTheDay = async () =>
   settingsAction(async (userId, settings) => {
