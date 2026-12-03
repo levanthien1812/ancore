@@ -1,10 +1,10 @@
 import type { Prisma, ReviewPerformance, UserSettings } from "@prisma/client";
 import { format } from "date-fns";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone } from "date-fns-tz";
 
 import { prisma } from "@/db/prisma";
 import { MAXIMUM_WORDS_IN_REVIEW, MINIMUM_WORDS_IN_REVIEW } from "@/lib/constants/constant";
-import { dateFilter } from "@/lib/utils/date-filter";
+import { dateFilter, zonedDateRange } from "@/lib/utils/date-filter";
 import { selectReviewWords } from "./queue";
 import { rateWord } from "./rating";
 
@@ -40,18 +40,11 @@ export function readStudySessions(
   });
 }
 
-export function localReviewRange(start: string, next: string, timezone: string) {
-  return {
-    gte: fromZonedTime(`${start}T00:00:00`, timezone),
-    lte: new Date(fromZonedTime(`${next}T00:00:00`, timezone).getTime() - 1),
-  };
-}
-
 export async function readStudySessionDays(userId: string, year: number, month: number, timezone?: string) {
   const first = new Date(Date.UTC(year, month - 1, 1));
   const next = new Date(Date.UTC(year, month, 1));
   const completedAt = timezone
-    ? localReviewRange(first.toISOString().slice(0, 10), next.toISOString().slice(0, 10), timezone)
+    ? zonedDateRange(first.toISOString().slice(0, 10), next.toISOString().slice(0, 10), timezone)
     : { gte: first, lte: new Date(next.getTime() - 1) };
   const sessions = await prisma.studySession.findMany({ where: { userId, completedAt }, select: { completedAt: true } });
   return [...new Set(sessions.flatMap(({ completedAt }) => completedAt

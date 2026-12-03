@@ -1,3 +1,5 @@
+import { fromZonedTime } from "date-fns-tz";
+
 export const dateFilter = (date: Date) => {
   // Get timezone offset in milliseconds (getTimezoneOffset returns minutes)
   const timezoneOffset = date.getTimezoneOffset() * 60 * 1000;
@@ -27,3 +29,10 @@ export const dateFilter = (date: Date) => {
     lte: endOfDay,
   };
 };
+
+export function zonedDateRange(start: string, next: string, timezone: string) {
+  return {
+    gte: fromZonedTime(`${start}T00:00:00`, timezone),
+    lte: new Date(fromZonedTime(`${next}T00:00:00`, timezone).getTime() - 1),
+  };
+}

@@ -1,4 +1,5 @@
 "use server";
+import { saveOnboarding, setDailyWordEnabled } from "@/lib/dashboard/preferences";
 
 import { signIn, signOut } from "@/auth";
 import {
@@ -12,9 +13,10 @@ import {
   userProfileSchema,
 } from "../validators/user.validators";
 import { prisma } from "@/db/prisma";
-import { compare, hashSync } from "bcrypt-ts-edge";
+import { updateAccountSettings } from "@/lib/account/settings";
+import { updateAccountProfile, verifyAccountPassword } from "@/lib/account/profile";
 import { revalidatePath } from "next/cache";
-import { UserLevel, UserSettings } from "@prisma/client";
+import type { UserSettings } from "@prisma/client";
 import { authenticationAction, catchAsyncAuthAction } from "./_helpers";
 import { redirect } from "next/navigation";
 import {
@@ -84,14 +86,7 @@ export const updateUserOnboarding = async (
       };
     }
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...validatedFields.data,
-        level: validatedFields.data.level as UserLevel,
-        onboarded: true,
-      },
-    });
+    await saveOnboarding(userId, validatedFields.data);
     revalidatePath("/");
     return { success: true, message: "Welcome!", errors: {} };
   });
@@ -151,23 +146,13 @@ export const resetPassword = async (prevState: unknown, formData: FormData) =>
 
 export const stopWordOfTheDay = async () =>
   authenticationAction(async (userId) => {
-    await prisma.userSettings.update({
-      where: { userId: userId },
-      data: {
-        wordOfTheDayEnabled: false,
-      },
-    });
+    await setDailyWordEnabled(userId, false);
     return { success: true, message: "Word of the day stopped." };
   });
 
 export const enableWordOfTheDay = async () =>
   authenticationAction(async (userId) => {
-    await prisma.userSettings.update({
-      where: { userId: userId },
-      data: {
-        wordOfTheDayEnabled: true,
-      },
-    });
+    await setDailyWordEnabled(userId, true);
     return { success: true, message: "Word of the day enabled." };
   });
 
@@ -225,14 +210,7 @@ export const saveUserSettings = async (
       };
     }
 
-    await prisma.userSettings.upsert({
-      where: { userId: userId },
-      update: validatedFields.data,
-      create: {
-        userId: userId,
-        ...validatedFields.data,
-      },
-    });
+    await updateAccountSettings(userId, validatedFields.data);
     revalidatePath("/settings"); // Revalidate the settings page to show updated values
     return { success: true, message: "Settings saved successfully." };
   });
@@ -254,21 +232,13 @@ export const updateUserSettingsByField = async (
 
 export const saveProfile = async (prevState: unknown, formData: FormData) =>
   authenticationAction(async (userId) => {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new Error("User not found");
-    }
-
     const profile = {
       name: formData.get("name"),
       image: formData.get("image"),
       email: formData.get("email"),
       level: formData.get("level"),
-      topics: formData.get("topics"),
-      nativeLanguage: formData.get("nativeLanguage"),
+      topics: formData.get("topics") || undefined,
+      nativeLanguage: formData.get("nativeLanguage") || undefined,
       dailyGoal: parseInt(formData.get("dailyGoal") as string),
       password: formData.get("password"),
       newPassword: formData.get("newPassword"),
@@ -286,51 +256,15 @@ export const saveProfile = async (prevState: unknown, formData: FormData) =>
       };
     }
 
-    const { password, newPassword, confirmNewPassword, ...rest } =
-      validatedFields.data;
-
-    if (newPassword) {
-      if (!password) {
-        return {
-          success: false,
-          message: "Please enter current password.",
-        };
-      }
-      const isPasswordValid = await checkCurrentPassword(password);
-      if (!isPasswordValid) {
-        return {
-          success: false,
-          message: "Invalid current password.",
-        };
-      }
-
-      if (newPassword !== confirmNewPassword) {
-        return {
-          success: false,
-          message: "Passwords do not match.",
-        };
-      }
-    }
-
-    const isEmailChanged = rest.email !== user.email;
-
-    const save = prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...rest,
-        emailVerified: isEmailChanged ? false : user.emailVerified,
-        ...(newPassword ? { password: hashSync(newPassword) } : {}),
-      },
-    });
-    if (isEmailChanged || newPassword) {
-      await prisma.$transaction([
-        save,
-        prisma.verifyEmailToken.deleteMany({ where: { userId } }),
-        prisma.resetPasswordToken.deleteMany({ where: { userId } }),
-        prisma.mobileSession.deleteMany({ where: { userId } }),
-      ]);
-    } else {
-      await save;
+    const result = await updateAccountProfile(userId, validatedFields.data);
+    if (result.status !== "saved") {
+      const messages = {
+        missing: "User not found.",
+        password: "Invalid current password.",
+        email: "This email address already belongs to an account.",
+        changed: "Your account changed. Reload and try again.",
+      };
+      return { success: false, message: messages[result.status] };
     }
     revalidatePath("/profile");
     return { success: true, message: "Profile saved successfully." };
@@ -340,6 +274,7 @@ export const getUser = async () =>
   authenticationAction(async (userId) => {
     const user = await prisma.user.findUnique({
       where: { id: userId },
+      omit: { password: true },
       include: {
         settings: true,
       },
@@ -352,17 +287,4 @@ export const getUser = async () =>
   });
 
 export const checkCurrentPassword = async (password: string) =>
-  authenticationAction(async (userId) => {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new Error("User not found");
-    }
-
-    const isPasswordValid =
-      user.password && (await compare(password, user.password));
-
-    return { isPasswordValid };
-  });
+  authenticationAction(async (userId) => ({ isPasswordValid: await verifyAccountPassword(userId, password) }));

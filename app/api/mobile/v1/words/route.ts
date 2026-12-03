@@ -1,7 +1,9 @@
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 
 import { mobilePreflight, mobileResponse, readMobileInput, rejectMobileRequest } from "@/lib/auth/mobile-http";
+import { publishNotification } from "@/lib/notifications/inbox";
 import { saveWordSchema } from "@/lib/validators/word.validators";
 import { listWords, storeWord, vocabularyPageSize } from "@/lib/words/library";
 import { requireWord, requireWordUser, withWordConflict, wordId } from "@/lib/words/mobile-words";
@@ -24,7 +26,8 @@ export function POST(request: Request) {
     const { id, ...input } = await readMobileInput(request, saveWordSchema.extend({
       id: wordId.nullish(),
     }), 128 * 1024);
-    const word = requireWord(await withWordConflict(() => storeWord(userId, id ?? null, input)));
+    const { word, notification } = requireWord(await withWordConflict(() => storeWord(userId, id ?? null, input)));
+    if (notification) after(() => publishNotification(notification));
     revalidatePath("/words");
     revalidatePath("/");
     return word;

@@ -13,7 +13,7 @@ import {
   updateQuizAnswerRetry,
 } from "@/lib/actions/quiz.actions";
 import { useMutation } from "@tanstack/react-query";
-import { QuestionType, QuizResultMode } from "@prisma/client";
+import { QuizResultMode } from "@prisma/client";
 import QuestionResult from "./question-result";
 import { normalizeText } from "@/lib/utils/normalize-text";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
@@ -63,58 +63,26 @@ const QuestionCard = ({
     audioWrongRef.current.preload = "auto";
   }, []);
 
-  const computeIsCorrect = useCallback(
-    (answer: string | null): boolean => {
-      if (!answer || !question.answer) return false;
-      if (question.type === QuestionType.Matching) {
-        try {
-          const userObj = JSON.parse(answer);
-          const correctObj = JSON.parse(question.answer);
-          const correctKeys = Object.keys(correctObj);
-          return (
-            correctKeys.length === Object.keys(userObj).length &&
-            correctKeys.every((key) => userObj[key] === correctObj[key])
-          );
-        } catch {
-          return false;
-        }
-      }
-      return (
-        answer.trim().toLowerCase() === question.answer.trim().toLowerCase()
-      );
-    },
-    [question.answer, question.type],
-  );
-
   const {
     mutateAsync: updateQuizAnswerMutation,
     isPending: isSavingAnswer,
   } = useMutation({
-    mutationFn: async (data: {
-      userAnswer: string | null;
-      isCorrect: boolean;
-    }) => {
-      if (isRetryMode) {
-        await updateQuizAnswerRetry(answerId, data.userAnswer, data.isCorrect);
-      } else {
-        await updateQuizAnswer(answerId, data.userAnswer, data.isCorrect);
-      }
-    },
+    mutationFn: (answer: string | null) => isRetryMode
+      ? updateQuizAnswerRetry(answerId, answer) : updateQuizAnswer(answerId, answer),
     mutationKey: isRetryMode
       ? ["updateQuizAnswerRetry", answerId]
       : ["updateQuizAnswer", answerId],
   });
 
   const saveAnswer = useCallback(
-    async (answer: string | null, isCorrect: boolean) => {
-      if (savingAnswerRef.current) return false;
+    async (answer: string | null) => {
+      if (savingAnswerRef.current) return null;
       savingAnswerRef.current = true;
       try {
-        await updateQuizAnswerMutation({ userAnswer: answer, isCorrect });
-        return true;
+        return await updateQuizAnswerMutation(answer);
       } catch {
         toast.error("Could not save your answer. Please try again.");
-        return false;
+        return null;
       } finally {
         savingAnswerRef.current = false;
       }
@@ -134,27 +102,29 @@ const QuestionCard = ({
         return;
       }
 
-      const isCorrect = computeIsCorrect(answer);
-      if (!(await saveAnswer(answer, isCorrect))) return;
+      const saved = await saveAnswer(answer);
+      if (!saved) return;
 
       if (showAnswerFeedback) {
-        if (isCorrect) {
+        if (saved.correct) {
           handlePlayAudio(audioCorrectRef.current!);
         } else {
           handlePlayAudio(audioWrongRef.current!);
         }
       }
-      setLocalIsCorrect(isCorrect);
+      setSelectedAnswer(saved.value);
+      setLocalIsCorrect(saved.correct);
       setIsAnswered(true);
       if (!showAnswerFeedback && !isTimeout) onNext();
     },
-    [selectedAnswer, computeIsCorrect, onNext, saveAnswer, showAnswerFeedback],
+    [selectedAnswer, onNext, saveAnswer, showAnswerFeedback],
   );
 
   const handleSkip = useCallback(async () => {
-    if (!(await saveAnswer(null, false))) return;
-    setSelectedAnswer(null);
-    setLocalIsCorrect(false);
+    const saved = await saveAnswer(null);
+    if (!saved) return;
+    setSelectedAnswer(saved.value);
+    setLocalIsCorrect(saved.correct);
     setIsAnswered(true);
     if (isRetryMode || !showAnswerFeedback) {
       onNext();

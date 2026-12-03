@@ -2,24 +2,21 @@
 import { changeWord, changeWords, findOwnedWord, findWordByText, findWords, listWords, removeWords, storeWord } from "@/lib/words/library";
 import { autofillWord } from "@/lib/words/autofill";
 import { prisma } from "@/db/prisma";
+import { dailyWord } from "@/lib/dashboard/daily-word";
+import { recentWords, notableWords, learningStreak, wordCountsByPeriod, learnedWordsCount, wordsThisWeek, wordsLastWeek, weekComparison, bestDay, wordsAddedToday, wordProgress } from "@/lib/dashboard/words";
 import { saveWordSchema } from "../validators";
+import type { MasteryLevel } from "../constants/enums";
 import { revalidatePath } from "next/cache";
-import { formatInTimeZone } from "date-fns-tz";
-import { MasteryLevel } from "../constants/enums";
+import { after } from "next/server";
+import { publishNotification } from "@/lib/notifications/inbox";
 import { WordFitler, WordsCountByPeriod, Period } from "../type";
-import { defaultWordsCountByMasteryLevel } from "../constants/initial-values";
 import { Word, WordMeaning } from "@prisma/client";
 import { toBoolean } from "../utils/to-boolean";
 import { authenticationAction, settingsAction } from "./_helpers";
-import { buildWordOfTheDayPrompt } from "../ai-prompts/word-of-the-day";
-import { generateWordOfTheDayWithAI } from "@/app/services/generate-word-of-the-day-with-ai";
 import {
   DEFAULT_WORDS_PER_REVIEW,
-  NOTABLE_WORDS_LIMIT,
 } from "../constants/constant";
 import { countByMastery, countDueWords, selectReviewWords } from "@/lib/review/queue";
-import { shuffleArray } from "../utils/shuffle-array";
-import { checkAIRequestLimit, updateAIUsage } from "./ai.actions";
 
 export const getWordListByFilter = async (filter: WordFitler) =>
   authenticationAction((userId) => listWords(userId, filter), { words: [], totalCount: 0 });
@@ -30,48 +27,10 @@ export const getAllWords = async (filter?: Partial<WordFitler>) =>
   }), []);
 
 export const getRecentWords = async () =>
-  authenticationAction(async (userId) => {
-    return await prisma.word.findMany({
-      where: { userId },
-      take: 14,
-      orderBy: {
-        updatedAt: "desc",
-      },
-      include: {
-        meanings: true,
-      },
-    });
-  }, []);
+  authenticationAction(recentWords, []);
 
 export const getNotableWords = async () =>
-  authenticationAction(async (userId) => {
-    const words = await prisma.word.findMany({
-      where: {
-        userId,
-        masteryLevel: { notIn: [MasteryLevel.New] },
-      },
-      include: {
-        meanings: true,
-      },
-      orderBy: [
-        {
-          reviews: {
-            _count: "desc",
-          },
-        },
-        {
-          quizzes: {
-            _count: "desc",
-          },
-        },
-        { proficiencyScore: "asc" },
-        { lastReviewedAt: "asc" },
-      ],
-      take: NOTABLE_WORDS_LIMIT * 2,
-    });
-
-    return shuffleArray(words).slice(0, NOTABLE_WORDS_LIMIT);
-  }, []);
+  authenticationAction(notableWords, []);
 
 export const getWord = async (id: string) =>
   authenticationAction((userId) => findOwnedWord(userId, id));
@@ -104,12 +63,15 @@ export const saveWord = async (prevState: unknown, formData: FormData) =>
       };
     }
 
-    if (!(await storeWord(userId, wordId, validatedFields.data))) {
+    const saved = await storeWord(userId, wordId, validatedFields.data);
+    if (!saved) {
       return { success: false, message: "Word not found or permission denied." };
     }
+    const { notification } = saved;
+    if (notification) after(() => publishNotification(notification));
     revalidatePath("/words");
 
-    return { success: true, message: "Word saved successfully." };
+    return { success: true, message: "Word saved successfully.", goalReached: Boolean(notification) };
   });
 
 export const saveMeaning = async (meaning: WordMeaning) =>
@@ -119,264 +81,31 @@ export const saveMeaning = async (meaning: WordMeaning) =>
     });
   });
 
-/**
- * Calculates the user's learning streak based on word creation dates.
- * The streak is the number of consecutive days a user has added words, ending today or yesterday.
- * @param uniqueDays - A sorted array of unique dates when words were created.
- * @returns The length of the current learning streak.
- */
-function calculateStreak(uniqueDays: { day: Date }[]): number {
-  if (uniqueDays.length === 0) {
-    return 0;
-  }
-
-  let streak = 0;
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
-
-  const yesterday = new Date(today);
-  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-  // The most recent day the user learned a word
-  const mostRecentDay = new Date(uniqueDays[0].day);
-
-  // If the most recent word wasn't added today or yesterday, the streak is broken.
-  if (
-    mostRecentDay.getTime() !== today.getTime() &&
-    mostRecentDay.getTime() !== yesterday.getTime()
-  ) {
-    return 0;
-  }
-
-  // Start checking for consecutive days from the most recent entry
-  const currentDate = mostRecentDay;
-  for (const record of uniqueDays) {
-    const recordDay = new Date(record.day);
-    if (recordDay.getTime() === currentDate.getTime()) {
-      streak++;
-      currentDate.setUTCDate(currentDate.getUTCDate() - 1); // Move to the previous day
-    } else {
-      break; // The streak is broken
-    }
-  }
-
-  return streak;
-}
-
 export const getWordsCountPerMasteryLevel = async () => authenticationAction(countByMastery);
 
 export const getLearnStreak = async () =>
-  authenticationAction(async (userId) => {
-    const uniqueDays: { day: Date }[] = await prisma.$queryRaw`
-      SELECT DISTINCT DATE_TRUNC('day', "updatedAt") as day
-      FROM "Word"
-      WHERE "userId" = ${userId}
-      ORDER BY day DESC
-    `;
-    return calculateStreak(uniqueDays);
-  }, 0);
-
-const getStartOfPeriod = (
-  period: Period,
-  givenDate?: Date,
-  periodCount?: number,
-) => {
-  const count = periodCount || 1;
-  const date = givenDate || new Date();
-  if (count > 1) {
-    switch (period) {
-      case "day":
-        date.setUTCDate(date.getUTCDate() - (count - 1));
-        break;
-      case "week":
-        date.setUTCDate(date.getUTCDate() - (count - 1) * 7);
-        break;
-      case "month":
-        date.setUTCMonth(date.getUTCMonth() - (count - 1));
-        break;
-    }
-  }
-
-  switch (period) {
-    case "day":
-      break;
-    case "week":
-      const dayOfWeek = date.getUTCDay();
-      if (dayOfWeek === 0) {
-        date.setUTCDate(date.getUTCDate() - 6);
-      } else {
-        date.setUTCDate(date.getUTCDate() - (dayOfWeek - 1));
-      }
-      break;
-    case "month":
-      date.setUTCDate(1);
-      break;
-  }
-  return date;
-};
+  authenticationAction(learningStreak, 0);
 
 export const getWordsCountByPeriod: (
   period: Period,
   periodCount: number,
 ) => Promise<WordsCountByPeriod[] | null> = async (period, periodCount) =>
-  authenticationAction(async (userId) => {
-    const startDate = getStartOfPeriod(period, undefined, periodCount);
-
-    const wordsCount: {
-      period_start: Date;
-      masteryLevel: MasteryLevel;
-      count: bigint;
-    }[] = await prisma.$queryRaw`
-    SELECT DATE_TRUNC(${period}, "updatedAt") as period_start, "masteryLevel", COUNT(*) as count
-    FROM "Word"
-    WHERE "userId" = ${userId} AND "updatedAt" >= ${startDate}
-    GROUP BY period_start, "masteryLevel"
-    ORDER BY period_start ASC
-  `;
-
-    // 1. Create a map of results from the database for easy lookup
-    const dbResultsMap = new Map<string, Record<string, number>>();
-    for (const item of wordsCount) {
-      const dateKey = new Date(item.period_start).toISOString().split("T")[0];
-      if (!dbResultsMap.has(dateKey)) {
-        dbResultsMap.set(dateKey, {});
-      }
-      dbResultsMap.get(dateKey)![item.masteryLevel] = Number(item.count);
-    }
-
-    // 2. Generate the full date range and merge with DB results
-    const finalData: WordsCountByPeriod[] = [];
-
-    for (let i = 0; i < periodCount; i++) {
-      const today = new Date();
-      const startOfPeriod = getStartOfPeriod(period, today, i + 1);
-      const dateKey = startOfPeriod.toISOString().split("T")[0];
-      const countsForDate = dbResultsMap.get(dateKey) || {};
-
-      finalData.push({
-        periodStart: startOfPeriod,
-        ...defaultWordsCountByMasteryLevel,
-        ...countsForDate,
-      });
-    }
-
-    return finalData.reverse(); // Return in chronological order
-  });
+  authenticationAction((userId) => wordCountsByPeriod(userId, period, periodCount));
 
 export const getWordCountLearned = async () =>
-  authenticationAction(async (userId) => {
-    const wordsCount = await prisma.word.count({
-      where: {
-        userId,
-        masteryLevel: {
-          in: [MasteryLevel.Familiar, MasteryLevel.Mastered],
-        },
-      },
-    });
-
-    return wordsCount;
-  });
+  authenticationAction(learnedWordsCount);
 
 export const getWordsThisWeek = async () =>
-  authenticationAction(async (userId) => {
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    const dayOfWeek = now.getUTCDay(); // 0 = Sunday, 1 = Monday, etc.
-    const daysToSubtract = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // To get Monday
-    startOfWeek.setUTCDate(now.getUTCDate() - daysToSubtract);
-    startOfWeek.setUTCHours(0, 0, 0, 0);
-
-    const wordsCount = await prisma.word.count({
-      where: {
-        userId,
-        createdAt: {
-          gte: startOfWeek,
-        },
-      },
-    });
-
-    return wordsCount;
-  });
+  authenticationAction(wordsThisWeek);
 
 export const getWordsLastWeek = async () =>
-  authenticationAction(async (userId) => {
-    const now = new Date();
-    const startOfLastWeek = new Date(now);
-    const dayOfWeek = now.getUTCDay();
-    const daysToSubtract = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // To get Monday of current week
-    startOfLastWeek.setUTCDate(now.getUTCDate() - daysToSubtract - 7); // Monday of last week
-    startOfLastWeek.setUTCHours(0, 0, 0, 0);
-
-    const endOfLastWeek = new Date(startOfLastWeek);
-    endOfLastWeek.setUTCDate(startOfLastWeek.getUTCDate() + 6);
-    endOfLastWeek.setUTCHours(23, 59, 59, 999);
-
-    const wordsCount = await prisma.word.count({
-      where: {
-        userId,
-        createdAt: {
-          gte: startOfLastWeek,
-          lte: endOfLastWeek,
-        },
-      },
-    });
-
-    return wordsCount;
-  });
+  authenticationAction(wordsLastWeek);
 
 export const getWeekComparison = async () =>
-  authenticationAction(async () => {
-    const [thisWeek, lastWeek] = await Promise.all([
-      getWordsThisWeek(),
-      getWordsLastWeek(),
-    ]);
-    if (thisWeek === null || lastWeek === null) {
-      return {
-        thisWeek: 0,
-        lastWeek: 0,
-        difference: 0,
-        percentageChange: 0,
-      };
-    }
-
-    const difference = thisWeek - lastWeek;
-    const percentageChange =
-      lastWeek > 0 ? (difference / lastWeek) * 100 : thisWeek > 0 ? 100 : 0;
-
-    return {
-      thisWeek,
-      lastWeek,
-      difference,
-      percentageChange: Math.round(percentageChange * 100) / 100,
-    };
-  });
+  authenticationAction(weekComparison);
 
 export const getBestDay = async () =>
-  authenticationAction(async (userId) => {
-    // Get data for the last 30 days
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
-    thirtyDaysAgo.setUTCHours(0, 0, 0, 0);
-
-    const dailyCounts = await prisma.$queryRaw<{ date: Date; count: bigint }[]>`
-    SELECT DATE_TRUNC('day', "createdAt") as date, COUNT(*) as count
-    FROM "Word"
-    WHERE "userId" = ${userId} AND "createdAt" >= ${thirtyDaysAgo}
-    GROUP BY date
-    ORDER BY count DESC
-    LIMIT 1
-  `;
-
-    if (dailyCounts.length === 0) {
-      return null;
-    }
-
-    const bestDay = dailyCounts[0];
-    return {
-      date: bestDay.date,
-      count: Number(bestDay.count),
-    };
-  });
+  authenticationAction(bestDay);
 
 export const getWordsToReview = async (limit: number = DEFAULT_WORDS_PER_REVIEW) =>
   settingsAction((userId, settings) => selectReviewWords(userId, settings, limit));
@@ -426,51 +155,10 @@ export const fillWithAI = async (
 ) => authenticationAction((userId) => autofillWord(userId, word, additionalInfo));
 
 export const getWordOfTheDay = async () =>
-  settingsAction(async (userId, settings) => {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user || !settings.wordOfTheDayEnabled) return null;
-
-    const result = await checkAIRequestLimit();
-    if (!result.success) {
-      console.warn("AI Request limit reached for Word of the Day.");
-      return null;
-    }
-
-    const prompt = buildWordOfTheDayPrompt(user);
-    const data = await generateWordOfTheDayWithAI(prompt);
-
-    if (data) {
-      await updateAIUsage(1);
-    }
-
-    return data;
-  });
+  settingsAction(async (userId, settings) => (await dailyWord(userId, settings)).word);
 
 export const getWordsAddedToday = async () =>
-  settingsAction(async (userId, settings) => {
-    const userTimezone = settings.timezone || "UTC";
-    const now = new Date();
-    const startOfTodayIso = formatInTimeZone(
-      now,
-      userTimezone,
-      "yyyy-MM-dd'T'00:00:00XXX",
-    );
-    const startOfToday = new Date(startOfTodayIso);
-
-    const count = await prisma.word.count({
-      where: {
-        userId,
-        createdAt: {
-          gte: startOfToday,
-        },
-      },
-    });
-
-    return count;
-  });
+  settingsAction(wordsAddedToday);
 
 export const getCurrentUser = async (userId: string) => {
   const user = await prisma.user.findUnique({
@@ -480,67 +168,4 @@ export const getCurrentUser = async (userId: string) => {
 };
 
 export const getWordProgressChartData = async () =>
-  authenticationAction(async (userId) => {
-    const words = await prisma.word.findMany({
-      where: { userId },
-      select: {
-        createdAt: true,
-        updatedAt: true,
-        masteryLevel: true,
-      },
-      orderBy: {
-        createdAt: "asc",
-      },
-    });
-
-    const dataMap = new Map<string, { added: number; mastered: number }>();
-    let firstDate = new Date();
-    firstDate.setUTCDate(firstDate.getUTCDate() - 365); // minimum 365 days
-
-    if (words.length > 0 && words[0].createdAt < firstDate) {
-      firstDate = new Date(words[0].createdAt);
-    }
-
-    const now = new Date();
-    firstDate.setUTCHours(0, 0, 0, 0);
-
-    const currentDate = new Date(firstDate);
-    while (currentDate <= now) {
-      const dateStr = currentDate.toISOString().split("T")[0];
-      dataMap.set(dateStr, { added: 0, mastered: 0 });
-      currentDate.setUTCDate(currentDate.getUTCDate() + 1);
-    }
-
-    words.forEach((w) => {
-      const addedDateStr = w.createdAt.toISOString().split("T")[0];
-      if (dataMap.has(addedDateStr)) {
-        dataMap.get(addedDateStr)!.added += 1;
-      }
-
-      if (w.masteryLevel === MasteryLevel.Mastered) {
-        const masteredDateStr = w.updatedAt.toISOString().split("T")[0];
-        if (dataMap.has(masteredDateStr)) {
-          dataMap.get(masteredDateStr)!.mastered += 1;
-        }
-      }
-    });
-
-    const result = [];
-    let addedTotal = 0;
-    let masteredTotal = 0;
-
-    for (const [date, counts] of dataMap.entries()) {
-      addedTotal += counts.added;
-      masteredTotal += counts.mastered;
-      result.push({
-        date,
-        addedDaily: counts.added,
-        masteredDaily: counts.mastered,
-        addedTotal,
-        masteredTotal,
-      });
-    }
-
-    // Only return up to the last 365 days
-    return result.slice(-365);
-  }, []);
+  authenticationAction(wordProgress, []);

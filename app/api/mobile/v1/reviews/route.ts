@@ -8,10 +8,11 @@ import { getMobileUser } from "@/lib/auth/mobile-session";
 import { MAXIMUM_WORDS_IN_REVIEW, MINIMUM_WORDS_IN_REVIEW } from "@/lib/constants/constant";
 import { countDueWords } from "@/lib/review/queue";
 import {
-  finishMobileReview, localReviewRange, readStudySessionDays, readStudySessions,
+  finishMobileReview, readStudySessionDays, readStudySessions,
   recordMobileReview, resumeMobileReview, reviewPreferences, startMobileReview,
 } from "@/lib/review/sessions";
 import { calculateReviewStreak, readReviewStatistics } from "@/lib/review/statistics";
+import { zonedDateRange } from "@/lib/utils/date-filter";
 
 export const OPTIONS = mobilePreflight;
 
@@ -75,7 +76,7 @@ export function GET(request: Request) {
         const date = new Date(`${input.date}T00:00:00Z`);
         const tomorrow = new Date(date);
         tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-        const range = localReviewRange(input.date, tomorrow.toISOString().slice(0, 10), input.timezone);
+        const range = zonedDateRange(input.date, tomorrow.toISOString().slice(0, 10), input.timezone);
         return readStudySessions(userId, date, input.sessionId, range);
       }
       case "month": {
