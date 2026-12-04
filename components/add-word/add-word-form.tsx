@@ -27,7 +27,6 @@ import {
   INITIAL_MEANING,
   INITIAL_WORD,
   INITIAL_ACTION_STATE,
-  INITIAL_USER_SETTINGS,
 } from "@/lib/constants/initial-values";
 import Meaning from "./meaning";
 import WordSuggest from "./word-suggest";
@@ -35,7 +34,6 @@ import AiMeaningSuggest from "./ai-meaning-suggest";
 import {
   checkWordExists,
   fillWithAI,
-  getWordsAddedToday,
   saveWord,
 } from "@/lib/actions/word.actions";
 import { debounce } from "@/lib/utils/debounce";
@@ -43,13 +41,12 @@ import {
   CEFR_LEVELS,
   CEFRLevel,
   MASTERY_LEVELS,
-  NotificationType,
   PartOfSpeech,
   PARTS_OF_SPEECH_WORDS,
 } from "@/lib/constants/enums";
 import FieldError from "../shared/field-error";
 import { WordOfTheDay } from "../home/word-of-the-day";
-import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "../ui/checkbox";
 import { QUERY_KEY } from "@/lib/constants/queryKey";
 import {
@@ -68,9 +65,7 @@ import { parseWordFromCambridge } from "@/lib/utils/word-parser-from-cambridge";
 import PasteWordTips from "./paste-word-tips";
 import WordDialog from "../word-card/word-dialog";
 import { cn } from "@/lib/utils";
-import { createNotification } from "@/lib/actions/notification.actions";
 import { MotionButton } from "../shared/motion-button";
-import { useCurrentUser } from "@/lib/hooks/use-current-user";
 import { handlePlayAudio } from "@/lib/utils/handlePlayAudio";
 
 export type WordWithMeanings = Word & {
@@ -90,12 +85,7 @@ const AddOrEditWordForm = ({
   wordOfTheDay,
   initialWord,
 }: AddOrEditWordFormProps) => {
-  const { data: user } = useCurrentUser();
   const processedSuccessRef = useRef(false);
-  const { refetch: refetchTodayCount } = useQuery({
-    queryKey: [QUERY_KEY.GET_WORDS_ADDED_TODAY],
-    queryFn: () => getWordsAddedToday(),
-  });
   const [enteredWord, setEnteredWord] = useState(
     word?.word || wordOfTheDay?.word || initialWord || "",
   );
@@ -444,24 +434,10 @@ const AddOrEditWordForm = ({
         queryKey: [QUERY_KEY.GET_WORD, word?.id],
       });
 
-      if (!word) {
-        const goal =
-          user?.settings?.dailyNewWordsGoal ??
-          INITIAL_USER_SETTINGS.dailyNewWordsGoal;
-        refetchTodayCount().then((result) => {
-          if (result.data && result.data === goal) {
-            createNotification({
-              type: NotificationType.DailyNewWordsGoal,
-              title: "Daily Goal Reached!",
-              message: `Congratulations! You've reached your daily goal of ${goal} words! 🎊`,
-              actionUrl: "/words",
-            });
-            const audio = new Audio("/sounds/tada.mp3");
-            setTimeout(() => {
-              handlePlayAudio(audio);
-            }, 500);
-          }
-        });
+      if ("goalReached" in state && state.goalReached === true) {
+        void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+        const audio = new Audio("/sounds/tada.mp3");
+        setTimeout(() => handlePlayAudio(audio), 500);
       }
 
       if (word?.id) {
@@ -472,7 +448,7 @@ const AddOrEditWordForm = ({
 
       onClose();
     }
-  }, [state, onClose, queryClient, word, user, refetchTodayCount]);
+  }, [state, onClose, queryClient, word]);
 
   return (
     <>

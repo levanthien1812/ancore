@@ -45,6 +45,7 @@ export const MAXIMUM_WORDS_IN_AI_REPLY = 50;
 export const MAXIMUM_TOKENS_IN_AI_RESPONSE = 500;
 export const MAXIMUM_RECORDING_TIME = 30;
 export const MAXIMUM_MESSAGES_IN_CHAT = 14;
+export const MAXIMUM_TALK_INPUT_LENGTH = 4000;
 export const SHOW_NUDGE_IN = 40000;
 export const MAXIMUM_EXAMPLES = 10;
 export const DEFAULT_WORDS_PER_REVIEW = 10;

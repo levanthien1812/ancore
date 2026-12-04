@@ -161,7 +161,7 @@ export const userProfileSchema = z
     image: z.string().optional(),
     email: z.string().email("Invalid email address"),
     level: z.nativeEnum(UserLevel),
-    topics: z.string().min(1, "Please enter your topics.").optional(),
+    topics: z.string().optional(),
     nativeLanguage: z
       .string()
       .min(1, "Please select your native language.")

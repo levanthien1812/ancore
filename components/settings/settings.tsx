@@ -60,6 +60,7 @@ const Settings = () => {
     if (state.success) {
       toast.success("Settings saved successfully!");
       queryClient.invalidateQueries({ queryKey: ["user-settings"] });
+      queryClient.invalidateQueries({ queryKey: ["me"] });
       queryClient.invalidateQueries({ queryKey: ["wordsToReview"] });
     } else if (state.message) {
       toast.error("Failed to save settings:" + state.message);

@@ -1,9 +1,10 @@
-import type { Prisma, Word } from "@prisma/client";
+import { Prisma, type Word } from "@prisma/client";
 
 import { prisma } from "@/db/prisma";
 import { DEFAULT_PROFICIENCY_SCORE_BY_MASTERY_LEVEL, DEFAULT_WORDS_PER_FETCH } from "@/lib/constants/constant";
 import type { WordFitler } from "@/lib/type";
 import type { SaveWordFormData } from "@/lib/validators/word.validators";
+import { createWordGoalNotification } from "@/lib/notifications/daily-goal";
 
 function wordFilter(userId: string, filter?: Partial<WordFitler>): Prisma.WordWhereInput {
   return {
@@ -53,7 +54,7 @@ export async function storeWord(userId: string, id: string | null, input: SaveWo
   const data = { word: word.toLowerCase(), type, masteryLevel, tags, highlighted };
   if (id) {
     if (!(await prisma.word.findUnique({ where: { id, userId }, select: { id: true } }))) return null;
-    return prisma.word.update({
+    const saved = await prisma.word.update({
       where: { id, userId },
       data: {
         ...data,
@@ -62,17 +63,29 @@ export async function storeWord(userId: string, id: string | null, input: SaveWo
       },
       include: { meanings: true },
     });
+    return { word: saved, notification: null };
   }
   const scheduledAt = new Date();
   scheduledAt.setDate(scheduledAt.getDate() + 1);
-  return prisma.word.create({
-    data: {
-      ...data, userId,
-      meanings: { create: meanings },
-      reviews: { create: { userId, intervalDays: 1, scheduledAt } },
-    },
-    include: { meanings: true },
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { saved, notification } = await prisma.$transaction(async (db) => {
+        const saved = await db.word.create({
+          data: {
+            ...data, userId,
+            meanings: { create: meanings },
+            reviews: { create: { userId, intervalDays: 1, scheduledAt } },
+          },
+          include: { meanings: true },
+        });
+        return { saved, notification: await createWordGoalNotification(db, userId, saved.createdAt) };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { word: saved, notification };
+    } catch (error) {
+      // Concurrent saves must evaluate the threshold against one committed word count.
+      if (attempt >= 2 || !(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2034") throw error;
+    }
+  }
 }
 
 export async function removeWords(userId: string, ids: string[]) {

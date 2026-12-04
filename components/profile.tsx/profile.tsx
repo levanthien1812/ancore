@@ -19,6 +19,7 @@ import { UserLevel } from "@prisma/client";
 import { DEFAULT_DAILY_WORD_GOAL } from "@/lib/constants/constant";
 import { toast } from "sonner";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
+import { useQueryClient } from "@tanstack/react-query";
 
 const Profile = () => {
   const [state, action, isPending] = useActionState(
@@ -27,6 +28,7 @@ const Profile = () => {
   );
 
   const { data: user } = useCurrentUser();
+  const queryClient = useQueryClient();
 
   const methods = useForm({
     defaultValues: {
@@ -81,6 +83,7 @@ const Profile = () => {
     if (!state.message) return;
     if (state.success) {
       toast.success(state.message);
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
     } else {
       toast.error(state.message);
       if (state.errors) {
@@ -94,7 +97,7 @@ const Profile = () => {
         }
       }
     }
-  }, [state, methods]);
+  }, [state, methods, queryClient]);
 
   return (
     <div>
