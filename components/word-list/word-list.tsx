@@ -58,7 +58,11 @@ const WordList = ({
   }, [globalFilter]);
 
   useEffect(() => {
-    if (!isFetchingNextPage && !isFetchingAll && (onFetchAllWords || onFetchNextPage)) {
+    if (
+      !isFetchingNextPage &&
+      !isFetchingAll &&
+      (onFetchAllWords || onFetchNextPage)
+    ) {
       // Count how many words match the current search
       const filteredCount = words.filter((word) => {
         const searchLower = debouncedGlobalFilter.toLowerCase();

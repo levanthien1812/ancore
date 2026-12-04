@@ -1,17 +1,28 @@
-import type { WordMeaning } from "@prisma/client";
-import { Dot, NotebookPen, Quote, ThumbsDown, ThumbsUp } from "lucide-react";
+import type { WordCreationMethod, WordMeaning } from "@prisma/client";
+import { BookOpen, Dot, Globe, NotebookPen, PenIcon, Quote, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Badge } from "../ui/badge";
 import IconDisplay from "../shared/icon-display";
 import { normalizeText } from "@/lib/utils/normalize-text";
+import { wordCreationMethodLabels } from "@/lib/constants/word-creation-methods";
+
+const creationMethodIcons = {
+  MANUAL: PenIcon,
+  AI_GENERATED: Sparkles,
+  DICTIONARY_API: Globe,
+  CAMBRIDGE_IMPORT: BookOpen,
+};
 
 const WordMeaning = ({
   word,
   meaning,
+  creationMethod,
 }: {
   word: string;
   meaning: WordMeaning;
+  creationMethod?: WordCreationMethod;
 }) => {
   if (!meaning.examples) return null;
+  const CreationMethodIcon = creationMethod && creationMethodIcons[creationMethod];
 
   const examples = meaning.examples
     .filter((ex) => ex.trim().length > 0)
@@ -37,25 +48,25 @@ const WordMeaning = ({
       key={meaning.id}
       className="text-white bg-white/5 border border-white/40 rounded-lg p-4 max-h-[420px] no-scrollbar overflow-y-auto h-full"
     >
-      <div className="">
-        {meaning.partOfSpeech && (
-          <span className="font-bold text-blue-400">
-            {meaning.partOfSpeech}
-          </span>
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+        {(meaning.partOfSpeech || meaning.guideWord) && (
+          <div className="min-w-0 break-words">
+            {meaning.partOfSpeech && (
+              <span className="font-bold text-blue-400">{meaning.partOfSpeech}</span>
+            )}
+            {meaning.partOfSpeech && meaning.guideWord && (
+              <Dot width={16} height={16} color="white" opacity={0.5} className="inline" />
+            )}
+            {meaning.guideWord && (
+              <span className="text-sm font-bold text-purple-300">[{meaning.guideWord.toUpperCase()}]</span>
+            )}
+          </div>
         )}
-        {meaning.partOfSpeech && meaning.guideWord && (
-          <Dot
-            width={16}
-            height={16}
-            color="white"
-            opacity={0.5}
-            className="inline"
-          />
-        )}
-        {meaning.guideWord && (
-          <span className="text-sm font-bold text-purple-300">
-            [{meaning.guideWord.toUpperCase()}]
-          </span>
+        {creationMethod && CreationMethodIcon && (
+          <Badge variant="outline" className="ml-auto max-w-full whitespace-normal border-white/25 bg-white/10 text-[11px] text-blue-100">
+            <CreationMethodIcon aria-hidden="true" />
+            {wordCreationMethodLabels[creationMethod]}
+          </Badge>
         )}
       </div>
       <p className=" text-xl font-bold">{normalizeText(meaning.definition)}</p>
@@ -121,9 +132,9 @@ const WordMeaning = ({
             <hr className="border-gray-100/20 my-3" />
             <div className="flex gap-2">
               <IconDisplay icon={NotebookPen} bgClass="bg-purple-400" />
-              <div className="">
+              <div className="min-w-0">
                 <p className="text-md font-bold">Usage Notes:</p>
-                <p className="mt-1 text-sm whitespace-pre-wrap">
+                <p className="mt-1 text-sm whitespace-pre-wrap break-words">
                   {meaning.usageNotes}
                 </p>
               </div>

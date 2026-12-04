@@ -46,6 +46,7 @@ import { WordType } from "@prisma/client";
 interface MeaningProps {
   index: number;
   onRemove: (index: number) => void;
+  onCambridgeImport: () => void;
   register: UseFormRegister<WordWithMeanings>;
   setValue: UseFormSetValue<WordWithMeanings>;
   getValues: UseFormGetValues<WordWithMeanings>;
@@ -58,6 +59,7 @@ interface MeaningProps {
 const Meaning = memo(function Meaning({
   index,
   onRemove,
+  onCambridgeImport,
   register,
   setValue,
   getValues,
@@ -98,6 +100,7 @@ const Meaning = memo(function Meaning({
       const doc = parser.parseFromString(htmlData, "text/html");
       newItems = extractCambridgeExamples(doc);
     }
+    const fromCambridge = newItems.length > 0;
 
     // Fallback to splitting by newline if no structured HTML examples were found
     if (newItems.length === 0) {
@@ -115,6 +118,7 @@ const Meaning = memo(function Meaning({
       const current = examples.filter((ex) => ex.trim() !== "");
       const combined = [...current, ...newItems].slice(0, MAXIMUM_EXAMPLES);
       updateExamples(combined.length > 0 ? combined : [""]);
+      if (fromCambridge && combined.length > current.length) onCambridgeImport();
       toast.success(`Imported ${newItems.length} example(s) from clipboard`);
     }
   };
@@ -203,6 +207,7 @@ const Meaning = memo(function Meaning({
         setValue("tags", [...currentTags, ...newTags].join(", "));
       }
 
+      onCambridgeImport();
       toast.success("Populated current meaning block");
       return;
     }
@@ -232,8 +237,10 @@ const Meaning = memo(function Meaning({
   const handleSetAsPrimary = () => {
     // move primary meaning to the begining
     const meanings = getValues("meanings");
-    setValue("meanings", [meanings[index], ...meanings.slice(0, index)]);
+    setValue("meanings", [meanings[index], ...meanings.slice(0, index), ...meanings.slice(index + 1)]);
   };
+
+  const partsOfSpeech = entryType === WordType.Word ? PARTS_OF_SPEECH_WORDS : PARTS_OF_SPEECH_PHRASES;
 
   return (
     <div className="px-2 sm:px-4 py-3 first:border-t-0 border-t border-gray-200">
@@ -256,10 +263,10 @@ const Meaning = memo(function Meaning({
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {(entryType === WordType.Word
-                    ? PARTS_OF_SPEECH_WORDS
-                    : PARTS_OF_SPEECH_PHRASES
-                  ).map((part) => (
+                  {field.value && !partsOfSpeech.some((part) => part === field.value) && (
+                    <SelectItem value={field.value}>{field.value}</SelectItem>
+                  )}
+                  {partsOfSpeech.map((part) => (
                     <SelectItem key={part} value={part}>
                       {part}
                     </SelectItem>

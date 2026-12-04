@@ -12,7 +12,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import type { Word, WordMeaning } from "@prisma/client";
-import { WordType } from "@prisma/client";
+import { WordCreationMethod, WordType } from "@prisma/client";
 import { useSession } from "next-auth/react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import {
@@ -57,6 +57,7 @@ import {
   X,
   AlertCircle,
   Eye,
+  Loader2,
 } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { toast } from "sonner";
@@ -67,6 +68,11 @@ import WordDialog from "../word-card/word-dialog";
 import { cn } from "@/lib/utils";
 import { MotionButton } from "../shared/motion-button";
 import { handlePlayAudio } from "@/lib/utils/handlePlayAudio";
+import { dictionaryMeaningFields } from "@/lib/words/dictionary-data";
+import { planDictionaryImport } from "@/lib/words/dictionary-selection";
+import type { SaveWordMeaningFormData } from "@/lib/validators/word.validators";
+import { DictionaryMeaningDialog } from "./dictionary-meaning-dialog";
+import { useDictionaryAutofill } from "./use-dictionary-autofill";
 
 export type WordWithMeanings = Word & {
   meanings: WordMeaning[];
@@ -86,6 +92,7 @@ const AddOrEditWordForm = ({
   initialWord,
 }: AddOrEditWordFormProps) => {
   const processedSuccessRef = useRef(false);
+  const wordInputRef = useRef<HTMLInputElement>(null);
   const [enteredWord, setEnteredWord] = useState(
     word?.word || wordOfTheDay?.word || initialWord || "",
   );
@@ -133,6 +140,52 @@ const AddOrEditWordForm = ({
     name: "meanings",
   });
 
+  const setCreationMethod = useCallback((method: WordCreationMethod) => {
+    if (!word) setValue("creationMethod", method);
+  }, [word, setValue]);
+
+  const markCambridgeImport = useCallback(() => {
+    setCreationMethod(WordCreationMethod.CAMBRIDGE_IMPORT);
+  }, [setCreationMethod]);
+
+  const importDictionaryMeanings = (lookupWord: string, imported: SaveWordMeaningFormData[]) => {
+    if (getValues("word").trim().toLowerCase() !== lookupWord.toLowerCase()) return;
+    const plan = planDictionaryImport(getValues("meanings"), imported);
+    const newMeanings = plan.additions.map((meaning) => ({
+      ...INITIAL_MEANING,
+      id: "temp-" + Math.random(),
+      wordId: word?.id ?? "",
+      ...meaning,
+    }));
+    if (!newMeanings.length) {
+      toast.info("The selected dictionary meanings are already in the form.");
+      return;
+    }
+
+    setValue("word", lookupWord, { shouldDirty: true });
+    setEnteredWord(lookupWord);
+    if (plan.replace) replace(newMeanings);
+    else append(newMeanings, { shouldFocus: false });
+    setCreationMethod(WordCreationMethod.DICTIONARY_API);
+    toast.success(`Added ${newMeanings.length} dictionary ${newMeanings.length === 1 ? "meaning" : "meanings"}.`);
+    return newMeanings[0];
+  };
+
+  const { dictionary, dismissDictionary, isLookingUp, selectDictionaryWord } =
+    useDictionaryAutofill((result) => {
+      const draft = importDictionaryMeanings(result.word, [dictionaryMeaningFields(result.meanings[0])]);
+      if (!draft) return;
+
+      return (chosen) => {
+        const current = getValues("meanings");
+        const index = current.findIndex((meaning) => meaning.id === draft.id);
+        const meaning = current[index];
+        if (!meaning || meaning.pronunciation !== draft.pronunciation || meaning.usageNotes !== draft.usageNotes) return;
+        setValue(`meanings.${index}.pronunciation`, chosen.pronunciation ?? null, { shouldDirty: true });
+        setValue(`meanings.${index}.usageNotes`, chosen.usageNotes ?? null, { shouldDirty: true });
+      };
+    });
+
   const highlighted = watch("highlighted");
   const watchedTags = watch("tags"); // Watch the tags field from react-hook-form
   const meanings = watch("meanings"); // Watch the tags field from react-hook-form
@@ -152,7 +205,9 @@ const AddOrEditWordForm = ({
       const exists = await checkWordExists(wordToCheck);
       return exists;
     },
-    onSuccess: (existing) => {
+    onSuccess: (existing, checkedWord) => {
+      if (getValues("word").trim().toLowerCase() !== checkedWord.toLowerCase() &&
+        enteredWord.trim().toLowerCase() !== checkedWord.toLowerCase()) return;
       if (existing) {
         setWordExistsError(
           `The word "${existing.word}" already exists in your vocabulary.`,
@@ -185,6 +240,8 @@ const AddOrEditWordForm = ({
 
   const handleAiSuccess = useCallback(
     (data: WordDefinitionOutput, mode: "append" | "replace") => {
+      if (!data.meanings.length) return;
+      dismissDictionary();
       setValue("word", data.word.toLowerCase());
 
       const mappedMeanings = data.meanings.map((meaning) => ({
@@ -212,18 +269,21 @@ const AddOrEditWordForm = ({
         append(mappedMeanings);
         toast.success("New meanings added to existing list");
       }
+      setCreationMethod(WordCreationMethod.AI_GENERATED);
     },
-    [setValue, word?.id, replace, append],
+    [dismissDictionary, setValue, word?.id, replace, append, setCreationMethod],
   );
 
   const { mutate: fillWithAIMutate, isPending: isFillingWithAi } = useMutation({
     mutationKey: ["fillWithAI"], // Stabilize mutation key to avoid overhead during typing
-    mutationFn: async () => {
-      const responseData = await fillWithAI(enteredWord);
+    mutationFn: async (requestedWord: string) => {
+      const responseData = await fillWithAI(requestedWord);
       return responseData;
     },
-    onSuccess: (data) => {
-      if (!data) {
+    onSuccess: (data, requestedWord) => {
+      if (requestedWord !== enteredWord) return;
+      dismissDictionary();
+      if (!data?.meanings.length) {
         setWordExistsError(`Could not find information for "${enteredWord}".`);
         return;
       }
@@ -250,12 +310,14 @@ const AddOrEditWordForm = ({
 
       setGenerated(true);
       replace(mappedMeanings);
+      setCreationMethod(WordCreationMethod.AI_GENERATED);
     },
   });
 
   const handleClickFillWithAi = async () => {
     if (enteredWord.trim().length === 0 || !session.data) return;
-    fillWithAIMutate();
+    dismissDictionary();
+    fillWithAIMutate(enteredWord);
   };
 
   const handleClickAddMeaning = () => {
@@ -268,6 +330,7 @@ const AddOrEditWordForm = ({
 
   const handleWordChange = useCallback(
     (value: string) => {
+      dismissDictionary();
       const trimmedValue = value.trim();
       setEnteredWord(value);
       setValue("word", value);
@@ -282,7 +345,7 @@ const AddOrEditWordForm = ({
         debouncedCheckWord(trimmedValue);
       } else {
         if (word) {
-          reset({ ...INITIAL_WORD, id: word.id, meanings: [INITIAL_MEANING] });
+          reset({ ...INITIAL_WORD, id: word.id, creationMethod: word.creationMethod, meanings: [INITIAL_MEANING] });
         } else {
           reset({ ...INITIAL_WORD, meanings: [INITIAL_MEANING] });
         }
@@ -292,10 +355,11 @@ const AddOrEditWordForm = ({
         setGenerated(false);
       }
     },
-    [debouncedCheckWord, reset, setValue, setEnteredWord, word, existingWord],
+    [debouncedCheckWord, dismissDictionary, reset, setValue, setEnteredWord, word, existingWord],
   );
 
   const onSubmit = (data: WordWithMeanings) => {
+    dismissDictionary();
     const formData = new FormData();
 
     formData.append("type", entryType);
@@ -401,6 +465,7 @@ const AddOrEditWordForm = ({
         .filter((tag) => !currentTags.includes(tag));
       setValue("tags", [...currentTags, ...newTags].join(", "));
     }
+    markCambridgeImport();
     setIsPasted(true);
     toast.success("Imported details from Cambridge Dictionary");
   };
@@ -488,7 +553,10 @@ const AddOrEditWordForm = ({
                 type="button"
                 variant={entryType === WordType.Phrase ? "default" : "outline"}
                 className="py-1 px-2 sm:px-4 rounded-full h-fit"
-                onClick={() => setEntryType(WordType.Phrase)}
+                onClick={() => {
+                  dismissDictionary();
+                  setEntryType(WordType.Phrase);
+                }}
               >
                 Phrase
               </Button>
@@ -501,6 +569,8 @@ const AddOrEditWordForm = ({
                   <WordSuggest
                     enteredWord={enteredWord}
                     setEnteredWord={handleWordChange}
+                    inputRef={wordInputRef}
+                    onWordSelect={word ? undefined : selectDictionaryWord}
                     existingWord={word?.word || wordOfTheDay?.word}
                     entryType={entryType}
                     onPaste={handlePasteWord}
@@ -525,6 +595,12 @@ const AddOrEditWordForm = ({
                           : `✨ Auto-fill details`}
                   </Button>
                 </div>
+                {isLookingUp && (
+                  <p role="status" className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                    Looking up dictionary meanings…
+                  </p>
+                )}
               </div>
               <div className="col-span-5 flex gap-2 ps-0 mt-3 md:ps-4 md:mt-0">
                 <div className="grid gap-1 w-full">
@@ -672,6 +748,7 @@ const AddOrEditWordForm = ({
                   key={field.id}
                   index={index}
                   onRemove={handleRemoveMeaning}
+                  onCambridgeImport={markCambridgeImport}
                   register={register}
                   setValue={setValue}
                   getValues={getValues}
@@ -765,6 +842,16 @@ const AddOrEditWordForm = ({
           </MotionButton>
         </div>
       </form>
+
+      {dictionary && (
+        <DictionaryMeaningDialog
+          dictionary={dictionary.result}
+          onClose={dismissDictionary}
+          onConfirm={importDictionaryMeanings}
+          onPronunciationSelected={dictionary.applyPronunciation}
+          restoreFocus={() => wordInputRef.current?.focus()}
+        />
+      )}
 
       {existingWord && (
         <WordDialog

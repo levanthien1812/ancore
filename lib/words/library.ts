@@ -10,6 +10,7 @@ function wordFilter(userId: string, filter?: Partial<WordFitler>): Prisma.WordWh
   return {
     userId,
     masteryLevel: filter?.masteryLevel,
+    creationMethod: filter?.creationMethods === undefined ? undefined : { in: filter.creationMethods },
     AND: filter?.tags?.map((tag) => ({ tags: { contains: tag, mode: "insensitive" } })),
   };
 }
@@ -39,10 +40,12 @@ export const findOwnedWord = (userId: string, id: string) =>
 export const findWordByText = (userId: string, word: string) =>
   prisma.word.findFirst({ where: { userId, word: word.trim().toLowerCase() }, include: { meanings: true } });
 
-export async function changeWord(userId: string, id: string, input: Partial<Word>) {
+export async function changeWord(userId: string, id: string, input: Omit<Partial<Word>, "creationMethod">) {
   const word = await prisma.word.findUnique({ where: { id, userId }, select: { masteryLevel: true } });
   if (!word) return null;
   const data = { ...input };
+  // Server actions can receive extra properties at runtime despite the type.
+  delete (data as Partial<Word>).creationMethod;
   if (data.masteryLevel && data.masteryLevel !== word.masteryLevel) {
     data.proficiencyScore = DEFAULT_PROFICIENCY_SCORE_BY_MASTERY_LEVEL[data.masteryLevel];
   }
@@ -50,7 +53,7 @@ export async function changeWord(userId: string, id: string, input: Partial<Word
 }
 
 export async function storeWord(userId: string, id: string | null, input: SaveWordFormData) {
-  const { meanings, word, type, masteryLevel, tags, highlighted } = input;
+  const { meanings, word, type, masteryLevel, tags, highlighted, creationMethod } = input;
   const data = { word: word.toLowerCase(), type, masteryLevel, tags, highlighted };
   if (id) {
     if (!(await prisma.word.findUnique({ where: { id, userId }, select: { id: true } }))) return null;
@@ -72,7 +75,7 @@ export async function storeWord(userId: string, id: string | null, input: SaveWo
       const { saved, notification } = await prisma.$transaction(async (db) => {
         const saved = await db.word.create({
           data: {
-            ...data, userId,
+            ...data, userId, creationMethod,
             meanings: { create: meanings },
             reviews: { create: { userId, intervalDays: 1, scheduledAt } },
           },

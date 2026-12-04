@@ -12,6 +12,7 @@ import {
 } from "../ui/table";
 import WordMasteryLevel from "./word-mastery-level";
 import { MasteryLevel } from "@/lib/constants/enums";
+import { wordCreationMethodLabels } from "@/lib/constants/word-creation-methods";
 import WordDefinition from "./word-definition";
 import WordTitle from "./word-title";
 import WordActions from "./word-actions";
@@ -34,6 +35,12 @@ import { Checkbox } from "../ui/checkbox";
 import { format } from "date-fns";
 import ActionsPanel from "./actions-panel";
 import WordFilter from "./word-filter";
+import {
+  filterWordCefr,
+  filterWordCreationMethod,
+  filterWordMastery,
+  filterWordPartOfSpeech,
+} from "./word-column-filters";
 import Pagination from "./pagination";
 import { formatPronunciation } from "@/lib/utils/pronunciation";
 import IconDisplay from "../shared/icon-display";
@@ -174,6 +181,7 @@ const WordTable = ({
       {
         accessorKey: "masteryLevel",
         header: "Mastery level",
+        filterFn: filterWordMastery,
         cell: ({ row }) => (
           <WordMasteryLevel
             wordId={row.original.id}
@@ -186,17 +194,7 @@ const WordTable = ({
         accessorKey: "cefrLevel",
         header: "CEFR level",
         enableSorting: true,
-        filterFn: (row, columnId, value) => {
-          if (!value) return true;
-          const meanings = row.original.meanings;
-          if (value === "none") {
-            return (
-              meanings.length === 0 ||
-              meanings.some((meaning) => !meaning.cefrLevel)
-            );
-          }
-          return meanings.some((meaning) => meaning.cefrLevel === value);
-        },
+        filterFn: filterWordCefr,
         cell: ({ row }) => (
           <>
             {row.original.meanings.map((meaning) => (
@@ -207,11 +205,16 @@ const WordTable = ({
       },
       {
         id: "partOfSpeech",
-        filterFn: (row, columnId, value) => {
-          if (!value) return true;
-          const meanings = row.original.meanings;
-          return meanings.some((meaning) => meaning.partOfSpeech === value);
-        },
+        filterFn: filterWordPartOfSpeech,
+      },
+      {
+        id: "creationMethod",
+        accessorFn: (word) => wordCreationMethodLabels[word.creationMethod] ?? "",
+        header: "Creation method",
+        cell: ({ getValue }) => getValue<string>() || "—",
+        enableSorting: true,
+        filterFn: filterWordCreationMethod,
+        enableGlobalFilter: false,
       },
       {
         accessorKey: "createdAt",

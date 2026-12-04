@@ -7,6 +7,9 @@ import { mobilePreflight, mobileResponse, readMobileInput, rejectMobileRequest }
 import { parseCambridgeDocument } from "@/lib/utils/cambridge-document";
 import { autofillWord } from "@/lib/words/autofill";
 import { suggestWords } from "@/lib/words/datamuse";
+import { dictionaryMeaningFields } from "@/lib/words/dictionary-data";
+import { fetchDictionaryEntry } from "@/lib/words/dictionary-provider";
+import { pronunciationKey } from "@/lib/words/dictionary-pronunciation";
 import { changeWords, findWordByText, removeWords } from "@/lib/words/library";
 import { editableMeanings, requireWordUser, wordId, wordPatch, wordText } from "@/lib/words/mobile-words";
 import { wordCollections } from "@/lib/words/suggestions";
@@ -35,6 +38,29 @@ export function GET(request: Request) {
     if (!word.success) rejectMobileRequest(422, "INVALID_INPUT");
     if (query.get("mode") === "exists") return findWordByText(userId, word.data);
     if (query.get("mode") === "suggest") return (await suggestWords(word.data)).slice(0, 8);
+    if (query.get("mode") === "dictionary") {
+      const result = await fetchDictionaryEntry(word.data.toLowerCase(), request.signal).catch(() =>
+        rejectMobileRequest(502, "DICTIONARY_UNAVAILABLE"),
+      );
+      return {
+        word: result.word,
+        meanings: result.meanings.map((meaning) => ({
+          id: meaning.id,
+          fields: dictionaryMeaningFields(meaning),
+          sources: meaning.sources,
+          pronunciations: meaning.pronunciations.map((option) => ({
+            id: pronunciationKey(option),
+            text: option.text,
+            audio: option.audio,
+            region: option.region,
+            sourceUrl: option.sourceUrl,
+            license: option.license,
+          })),
+          preferredPronunciationId: meaning.preferredPronunciation && pronunciationKey(meaning.preferredPronunciation),
+          suggestedPronunciationId: meaning.suggestedPronunciation && pronunciationKey(meaning.suggestedPronunciation),
+        })),
+      };
+    }
     rejectMobileRequest(404, "UNKNOWN_OPERATION");
   });
 }

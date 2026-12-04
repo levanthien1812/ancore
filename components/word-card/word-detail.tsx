@@ -161,6 +161,7 @@ const WordDetail = ({
         : "--",
       icon: <Plus className="w-5 h-5 sm:w-7 sm:h-7 text-blue-500" />,
       display: true,
+      isWordMetadata: true,
     },
   ];
 
@@ -253,7 +254,7 @@ const WordDetail = ({
         <CarouselContent>
           {displayWord.meanings.map((meaning) => (
             <CarouselItem key={meaning.id}>
-              <WordMeaning meaning={meaning} word={displayWord.word} />
+              <WordMeaning meaning={meaning} word={displayWord.word} creationMethod={displayWord.creationMethod} />
             </CarouselItem>
           ))}
         </CarouselContent>
@@ -335,7 +336,7 @@ const WordDetail = ({
                       </Popover>
                     )}
                 </div>
-                {isLoadingReviewInfo ? (
+                {isLoadingReviewInfo && !item.isWordMetadata ? (
                   <Skeleton className="h-6 w-[60px] bg-blue-800/50" />
                 ) : (
                   <p className="font-bold leading-none text-base text-white">

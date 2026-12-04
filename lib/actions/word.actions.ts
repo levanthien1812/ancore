@@ -23,7 +23,7 @@ export const getWordListByFilter = async (filter: WordFitler) =>
 
 export const getAllWords = async (filter?: Partial<WordFitler>) =>
   authenticationAction((userId) => findWords(userId, {
-    masteryLevel: filter?.masteryLevel, tags: filter?.tags,
+    masteryLevel: filter?.masteryLevel, tags: filter?.tags, creationMethods: filter?.creationMethods,
   }), []);
 
 export const getRecentWords = async () =>
@@ -35,7 +35,7 @@ export const getNotableWords = async () =>
 export const getWord = async (id: string) =>
   authenticationAction((userId) => findOwnedWord(userId, id));
 
-export const updateWord = async (id: string, data: Partial<Word>) =>
+export const updateWord = async (id: string, data: Omit<Partial<Word>, "creationMethod">) =>
   authenticationAction(async (userId) => {
     const word = await changeWord(userId, id, data);
     if (word) revalidatePath("/words");
@@ -49,6 +49,7 @@ export const saveWord = async (prevState: unknown, formData: FormData) =>
     const validatedFields = saveWordSchema.safeParse({
       word: formData.get("word")?.toString()?.toLowerCase(),
       type: formData.get("type"),
+      creationMethod: formData.get("creationMethod") ?? undefined,
       masteryLevel: formData.get("masteryLevel"),
       tags: formData.get("tags"),
       meanings: formData.get("meanings"),

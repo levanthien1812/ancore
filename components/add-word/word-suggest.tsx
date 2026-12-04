@@ -1,5 +1,14 @@
 "use client";
-import { useCallback, useMemo, useState, memo, useRef, useEffect } from "react";
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  memo,
+  useRef,
+  useEffect,
+  type Ref,
+} from "react";
 import { debounce } from "@/lib/utils/debounce";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -8,6 +17,8 @@ import { WordType } from "@prisma/client";
 interface WordSuggestProps {
   enteredWord: string;
   setEnteredWord: (value: string) => void;
+  onWordSelect?: (word: string) => void;
+  inputRef?: Ref<HTMLInputElement>;
   existingWord?: string;
   entryType?: WordType;
   onPaste?: (e: React.ClipboardEvent) => void;
@@ -16,6 +27,8 @@ interface WordSuggestProps {
 const WordSuggest = memo(function WordSuggest({
   enteredWord,
   setEnteredWord,
+  onWordSelect,
+  inputRef,
   existingWord,
   entryType = WordType.Word,
   onPaste,
@@ -23,6 +36,7 @@ const WordSuggest = memo(function WordSuggest({
   const [suggestedWordList, setSuggestedWordList] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputId = useId();
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -79,14 +93,17 @@ const WordSuggest = memo(function WordSuggest({
     setEnteredWord(word);
     setSuggestedWordList([]);
     setShowSuggestions(false);
+    onWordSelect?.(word);
   };
 
   return (
     <div className="relative flex-1" ref={containerRef}>
-      <Label htmlFor="word" className="text-right">
+      <Label htmlFor={inputId} className="text-right">
         Word
       </Label>
       <Input
+        id={inputId}
+        ref={inputRef}
         placeholder={
           entryType === WordType.Phrase ? "Type a phrase" : "Type a word"
         }
@@ -96,7 +113,7 @@ const WordSuggest = memo(function WordSuggest({
         onPaste={onPaste}
       />
       {showSuggestions && entryType === WordType.Word && (
-        <div className="absolute w-full top-14 left-0 bg-white border p-2 rounded-md z-20">
+        <div className="absolute w-full top-14 left-0 bg-white border p-2 rounded-md z-50">
           <p className="text-gray-600 text-xs ">Suggestions</p>
           {suggestedWordList.length === 0 && (
             <p className="text-center text-muted-foreground">No word found</p>
@@ -109,6 +126,7 @@ const WordSuggest = memo(function WordSuggest({
               .map((word) => (
                 <button
                   key={word}
+                  type="button"
                   className="text-blue w-full cursor-pointer hover:bg-gray-50 text-start py-1 px-2 rounded-sm"
                   onClick={() => handleWordSelect(word)}
                 >
