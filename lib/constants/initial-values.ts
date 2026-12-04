@@ -8,6 +8,7 @@ import {
   SpacedRepetitionAlgorithm,
   UserSettings,
   Word,
+  WordCreationMethod,
   WordMeaning,
 } from "@prisma/client";
 
@@ -29,6 +30,7 @@ export const INITIAL_WORD: Word = {
   id: "",
   word: "",
   type: "Word",
+  creationMethod: WordCreationMethod.MANUAL,
   createdAt: new Date(),
   updatedAt: new Date(),
   masteryLevel: MasteryLevel.New,

@@ -20,6 +20,7 @@ import { ArrowBigDownDash, ArrowDownFromLine } from "lucide-react";
 const WordsPage = () => {
   const [isExploring, setIsExploring] = useState(false);
   const queryClient = useQueryClient();
+  const queryKey = [QUERY_KEY.GET_WORDS];
 
   const {
     data,
@@ -29,7 +30,7 @@ const WordsPage = () => {
     isLoading,
     error,
   } = useInfiniteQuery({
-    queryKey: [QUERY_KEY.GET_WORDS],
+    queryKey,
     queryFn: async ({ pageParam = 1 }: { pageParam?: number | "all" }) => {
       try {
         if (pageParam === "all") {
@@ -75,7 +76,7 @@ const WordsPage = () => {
     setIsFetchingAll(true);
     try {
       const allWords = await getAllWords();
-      queryClient.setQueryData([QUERY_KEY.GET_WORDS], {
+      queryClient.setQueryData(queryKey, {
         pages: [
           {
             words: allWords,

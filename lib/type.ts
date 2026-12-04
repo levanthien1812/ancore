@@ -8,6 +8,7 @@ import {
   TalkMessage,
   StudySession,
   WordReview,
+  WordCreationMethod,
   User,
 } from "@prisma/client";
 
@@ -19,6 +20,7 @@ export type Day = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
 
 export interface WordFitler {
   masteryLevel?: MasteryLevel;
+  creationMethods?: WordCreationMethod[];
   tags?: string[];
   page: number;
   limit: number;

@@ -4,6 +4,12 @@ import { WordWithMeanings } from "../add-word/add-word-form";
 import WordCard from "./word-card";
 import WordFilter from "./word-filter";
 import {
+  filterWordCefr,
+  filterWordCreationMethod,
+  filterWordMastery,
+  filterWordPartOfSpeech,
+} from "./word-column-filters";
+import {
   ColumnDef,
   ColumnFiltersState,
   PaginationState,
@@ -86,22 +92,13 @@ const WordGrid = ({
         accessorKey: "cefrLevel",
         header: "CEFR Level",
         enableSorting: false,
-        filterFn: (row, columnId, value) => {
-          if (!value) return true;
-          const meanings = row.original.meanings;
-          if (value === "none") {
-            return (
-              meanings.length === 0 ||
-              meanings.some((meaning) => !meaning.cefrLevel)
-            );
-          }
-          return meanings.some((meaning) => meaning.cefrLevel === value);
-        },
+        filterFn: filterWordCefr,
       },
       {
         accessorKey: "masteryLevel",
         header: "Mastery level",
         enableSorting: false,
+        filterFn: filterWordMastery,
       },
       {
         accessorKey: "highlighted",
@@ -117,10 +114,13 @@ const WordGrid = ({
       },
       {
         id: "partOfSpeech",
-        filterFn: (row, columnId, value) => {
-          const meanings = row.original.meanings;
-          return meanings.some((meaning) => meaning.partOfSpeech === value);
-        },
+        filterFn: filterWordPartOfSpeech,
+      },
+      {
+        accessorKey: "creationMethod",
+        filterFn: filterWordCreationMethod,
+        enableGlobalFilter: false,
+        enableSorting: false,
       },
     ],
     [],

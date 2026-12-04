@@ -1,4 +1,5 @@
 import z from "zod";
+import { WordCreationMethod } from "@prisma/client";
 import { CEFRLevel, MasteryLevel } from "../constants/enums";
 
 export const saveWordMeaningSchema = z.object({
@@ -15,9 +16,12 @@ export const saveWordMeaningSchema = z.object({
 
 export type SaveWordMeaningFormData = z.infer<typeof saveWordMeaningSchema>;
 
+export const wordCreationMethodSchema = z.enum(WordCreationMethod);
+
 export const saveWordSchema = z.object({
   word: z.string().trim().min(1, "Word is required."),
   type: z.enum(["Word", "Phrase"]).default("Word"),
+  creationMethod: wordCreationMethodSchema.default(WordCreationMethod.MANUAL),
   topic: z.string().trim().optional(),
   masteryLevel: z.nativeEnum(MasteryLevel).default(MasteryLevel.New),
   tags: z.string().optional(),

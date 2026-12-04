@@ -137,6 +137,7 @@ model Word {
   id               String       @id @default(cuid())
   word             String       @unique
   type             WordType     @default(Word)
+  creationMethod   WordCreationMethod @default(MANUAL)
   userId           String
   user             User         @relation(fields: [userId], references: [id])
   masteryLevel     MasteryLevel
@@ -166,6 +167,13 @@ model AIWord {
 enum WordType {
   Word
   Phrase
+}
+
+enum WordCreationMethod {
+  MANUAL
+  AI_GENERATED
+  DICTIONARY_API
+  CAMBRIDGE_IMPORT
 }
 
 enum MasteryLevel {

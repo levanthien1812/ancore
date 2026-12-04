@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
+import { MultiSelect } from "../ui/multi-select";
 import {
   Select,
   SelectContent,
@@ -36,6 +37,41 @@ import { Checkbox } from "../ui/checkbox";
 import { Table } from "@tanstack/react-table";
 import { useState } from "react";
 import { useLayoutStore } from "@/lib/stores/layout-store";
+import {
+  wordCreationMethods,
+  wordCreationMethodLabels,
+} from "@/lib/constants/word-creation-methods";
+
+const wordMultiFilters = [
+  {
+    column: "cefrLevel",
+    label: "CEFR level",
+    options: [
+      { value: "none", label: "No CEFR Level" },
+      ...CEFR_LEVELS.map((value) => ({ value, label: value })),
+    ],
+  },
+  {
+    column: "partOfSpeech",
+    label: "Part of speech",
+    options: [...PARTS_OF_SPEECH_WORDS, ...PARTS_OF_SPEECH_PHRASES].map(
+      (value) => ({ value, label: value }),
+    ),
+  },
+  {
+    column: "masteryLevel",
+    label: "Mastery level",
+    options: MASTERY_LEVELS.map((value) => ({ value, label: value })),
+  },
+  {
+    column: "creationMethod",
+    label: "Creation method",
+    options: wordCreationMethods.map((value) => ({
+      value,
+      label: wordCreationMethodLabels[value],
+    })),
+  },
+];
 
 type Props = {
   table: Table<WordWithMeanings>;
@@ -71,9 +107,14 @@ const WordFilter = ({
 
   const handleResetFilter = () => {
     table.resetColumnFilters();
+    table.resetPageIndex();
   };
 
   const areFiltersSet = table.getState().columnFilters.length > 0;
+  const setMultiFilter = (column: string, values: string[]) => {
+    table.getColumn(column)?.setFilterValue(values.length ? values : undefined);
+    table.resetPageIndex();
+  };
 
   const handleToggleFilters = () => {
     setShowFilters((prev) => !prev);
@@ -267,78 +308,18 @@ const WordFilter = ({
         </div>
       </div>
       {showFilters && (
-        <div className="flex flex-col md:flex-row justify-start md:justify-end items-start md:items-center gap-2 p-2 border rounded-md mt-1 bg-blue-200 bg-diagonal-stripes">
-          {/* Select CEFR Level */}
-          <Select
-            onValueChange={(value) =>
-              table.getColumn("cefrLevel")?.setFilterValue(value)
-            }
-            value={
-              (table.getColumn("cefrLevel")?.getFilterValue() as string) || ""
-            }
-          >
-            <SelectTrigger className="w-full md:w-[180px] bg-white">
-              <SelectValue placeholder="Select CEFR Level" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="none">No CEFR Level</SelectItem>
-                {CEFR_LEVELS.map((level) => (
-                  <SelectItem key={level} value={level}>
-                    {level.toUpperCase()}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {/* Select Part of Speech */}
-          <Select
-            onValueChange={(value) =>
-              table.getColumn("partOfSpeech")?.setFilterValue(value)
-            }
-            value={
-              (table.getColumn("partOfSpeech")?.getFilterValue() as string) ||
-              ""
-            }
-          >
-            <SelectTrigger className="w-full md:w-[180px] bg-white">
-              <SelectValue placeholder="Select Part of Speech" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {[...PARTS_OF_SPEECH_WORDS, ...PARTS_OF_SPEECH_PHRASES].map(
-                  (pos) => (
-                    <SelectItem key={pos} value={pos}>
-                      {pos}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {/* Select Mastery Level */}
-          <Select
-            onValueChange={(value) =>
-              table.getColumn("masteryLevel")?.setFilterValue(value)
-            }
-            value={
-              (table.getColumn("masteryLevel")?.getFilterValue() as string) ||
-              ""
-            }
-          >
-            <SelectTrigger className="w-full md:w-[180px] bg-white">
-              <SelectValue placeholder="Select Mastery level" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {MASTERY_LEVELS.map((level) => (
-                  <SelectItem key={level} value={level}>
-                    {level}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+        <div className="flex flex-col md:flex-row md:flex-wrap justify-start md:justify-end items-start md:items-center gap-2 p-2 border rounded-md mt-1 bg-blue-200 bg-diagonal-stripes">
+          {wordMultiFilters.map(({ column, label, options }) => (
+            <MultiSelect
+              key={column}
+              label={label}
+              placeholder={label}
+              options={options}
+              selected={(table.getColumn(column)?.getFilterValue() as string[] | undefined) ?? []}
+              onChange={(values) => setMultiFilter(column, values)}
+              className="md:w-[180px]"
+            />
+          ))}
           {/* Select Type */}
           <Select
             onValueChange={(value) =>
