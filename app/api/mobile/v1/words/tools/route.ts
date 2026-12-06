@@ -2,7 +2,6 @@ import { revalidatePath } from "next/cache";
 import { DOMParser } from "linkedom";
 import { z } from "zod";
 
-import { allowAuthAttempt } from "@/lib/auth/auth-rate-limit";
 import { mobilePreflight, mobileResponse, readMobileInput, rejectMobileRequest } from "@/lib/auth/mobile-http";
 import { parseCambridgeDocument } from "@/lib/utils/cambridge-document";
 import { autofillWord } from "@/lib/words/autofill";
@@ -71,14 +70,13 @@ export function POST(request: Request) {
     const input = await readMobileInput(request, actionSchema, 512 * 1024);
     switch (input.action) {
       case "autofill": {
-        if (!(await allowAuthAttempt("word-autofill", userId, 20))) rejectMobileRequest(429, "TOO_MANY_ATTEMPTS");
         const extra = input.pos || input.avoidMeanings?.length
           ? { pos: input.pos, avoidMeanings: input.avoidMeanings }
           : undefined;
-        const result = await autofillWord(userId, input.word, extra);
-        const meanings = editableMeanings(result?.meanings);
+        const { data, usage, cacheHit } = await autofillWord(userId, input.word, extra, request.headers.get("Idempotency-Key"));
+        const meanings = editableMeanings(data.meanings);
         if (!meanings.length) rejectMobileRequest(422, "NO_MEANINGS_GENERATED");
-        return { word: result?.word ?? input.word, meanings };
+        return { word: data.word, meanings, usage, cacheHit };
       }
       case "cambridge": {
         const parsed = parseCambridgeDocument(new DOMParser().parseFromString(input.html, "text/html"));

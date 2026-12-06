@@ -44,6 +44,10 @@ model User {
   verifyEmailTokens VerifyEmailToken[]
   resetPasswordTokens ResetPasswordToken[]
   aiQuota       AIQuota?
+  aiDailyAllowance Int?
+  aiDailyUsage  AIDailyUsage[]
+  aiUsageLogs   AIUsageLog[]
+  aiResponses   AIResponseCache[]
 }
 
 model VerifyEmailToken {
@@ -475,4 +479,88 @@ model AIQuota {
   monthlyResetAt DateTime
 
   createdAt DateTime @default(now())
+}
+
+enum AIFeature {
+  WORD_AUTOFILL
+  WORD_ENRICHMENT
+  REVIEW_HINT
+  QUIZ_GENERATION
+  TALK_RESPONSE
+  TALK_TRANSCRIPTION
+  DISTRACTOR_GENERATION
+  WORD_OF_THE_DAY
+}
+
+enum AIRequestStatus {
+  PENDING
+  SUCCESSFUL
+  FAILED
+  EXPIRED
+}
+
+model AIDailyUsage {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date            DateTime @db.Date
+  allowance       Int
+  consumedCredits Int      @default(0)
+  reservedCredits Int      @default(0)
+  requests        AIUsageLog[]
+
+  @@unique([userId, date])
+}
+
+model AIUsageLog {
+  id                   String          @id @default(uuid())
+  principal            String
+  requestKey           String
+  inputHash            String
+  userId               String?
+  user                 User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  dailyUsageId         String?
+  dailyUsage           AIDailyUsage?   @relation(fields: [dailyUsageId], references: [id], onDelete: SetNull)
+  feature              AIFeature
+  status               AIRequestStatus
+  creditsCharged       Int             @default(0)
+  reservedCredits      Int             @default(0)
+  reservedCostMicros   Int             @default(0)
+  estimatedCostMicros  Int             @default(0)
+  costUncertain        Boolean         @default(false)
+  provider             String?
+  model                String?
+  inputTokens          Int             @default(0)
+  outputTokens         Int             @default(0)
+  cachedInputTokens    Int             @default(0)
+  audioSeconds         Float?
+  cacheHit             Boolean         @default(false)
+  cacheCreditsSaved    Int?
+  cacheKey             String?
+  result               Json?
+  resultExpiresAt      DateTime?
+  errorCode            String?
+  durationMs           Int?
+  expiresAt            DateTime?
+  createdAt            DateTime        @default(now())
+  completedAt          DateTime?
+
+  @@unique([principal, requestKey])
+  @@index([principal, createdAt])
+  @@index([status, expiresAt])
+  @@index([cacheKey, status])
+  @@index([createdAt])
+  @@index([dailyUsageId, status])
+  @@index([resultExpiresAt])
+}
+
+model AIResponseCache {
+  key       String    @id
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  response  Json
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@index([userId])
 }

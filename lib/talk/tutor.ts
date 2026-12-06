@@ -1,34 +1,52 @@
+import { z } from "zod";
 import { buildGetAiResponsePrompt } from "@/lib/ai-prompts/get-ai-response";
-import { MAXIMUM_TOKENS_IN_AI_RESPONSE } from "@/lib/constants/constant";
-import openai from "@/lib/openai";
-import { checkQuotaForUser, recordAIUsage } from "@/lib/words/ai-quota";
+import {
+  MAXIMUM_MESSAGES_IN_CHAT, MAXIMUM_RECORDING_TIME, MAXIMUM_TALK_INPUT_LENGTH, MAXIMUM_TOKENS_IN_AI_RESPONSE,
+} from "@/lib/constants/constant";
+import { AIError } from "@/lib/ai-usage/errors";
+import { jsonGeneration, transcriptionGeneration } from "@/lib/ai-usage/provider";
+import { hashAIInput, runAI } from "@/lib/ai-usage/service";
 
-export type TutorTurn = { role: "assistant" | "user"; content: string };
+export const talkTurns = z.array(z.object({
+  role: z.enum(["assistant", "user"]),
+  content: z.string().trim().min(1).max(MAXIMUM_TALK_INPUT_LENGTH),
+})).min(1).max(MAXIMUM_MESSAGES_IN_CHAT).refine((messages) => messages.at(-1)?.role === "user");
+export type TutorTurn = z.input<typeof talkTurns>[number];
 
-export async function transcribeTalkAudio(userId: string, file: File) {
-  const quota = await checkQuotaForUser(userId);
-  if (!quota.success) return { success: false as const, message: quota.message, text: null, reason: "quota" as const };
-  try {
-    const transcription = await openai.audio.transcriptions.create({ file, model: "whisper-1", language: "en" });
-    await recordAIUsage(userId, 1);
-    return { success: true as const, text: transcription.text };
-  } catch (error) {
-    console.error("Transcription error", error instanceof Error ? error.name : "UnknownError");
-    return { success: false as const, message: "Failed to transcribe audio.", text: null, reason: "transcription" as const };
+const feedback = z.string().trim().max(1500).nullish().transform((value) => value && value.toLowerCase() !== "null" ? value : null);
+const reply = z.object({
+  reply: z.string().trim().min(1).max(1500),
+  refinement: feedback, explanation: feedback, evaluation: feedback,
+  speakingSuggestions: z.array(z.string().trim().min(1).max(500)).max(3).nullish().transform((value) => value ?? []),
+});
+
+export async function transcribeTalkAudio(userId: string, file: File, requestKey?: string | null) {
+  if (!(file instanceof File) || !file.size || file.size > 2 * 1024 * 1024 ||
+      !/^(audio\/(mp4|m4a|x-m4a|webm|ogg)|video\/(webm|mp4))(?:;|$)/i.test(file.type)) {
+    throw new AIError("AI_INVALID_INPUT");
   }
+  const hash = hashAIInput(Buffer.from(await file.arrayBuffer()));
+  return runAI({
+    userId, feature: "TALK_TRANSCRIPTION", requestKey,
+    generation: transcriptionGeneration(file, hash, MAXIMUM_RECORDING_TIME + 2),
+  });
 }
 
-export async function generateTutorReply(userId: string, messages: TutorTurn[]) {
-  const quota = await checkQuotaForUser(userId);
-  if (!quota.success) return { success: false as const, message: quota.message, data: null };
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages: [{ role: "system", content: buildGetAiResponsePrompt() }, ...messages],
-    response_format: { type: "json_object" },
-    max_tokens: MAXIMUM_TOKENS_IN_AI_RESPONSE,
+export async function generateTutorReply(userId: string, messages: TutorTurn[], requestKey?: string | null) {
+  const parsed = talkTurns.safeParse(messages);
+  if (!parsed.success) throw new AIError("AI_INVALID_INPUT");
+  let remaining = 8000;
+  const context: TutorTurn[] = [];
+  for (const turn of parsed.data.slice(-8).reverse()) {
+    if (turn.content.length > remaining) break;
+    remaining -= turn.content.length;
+    context.unshift(turn);
+  }
+  return runAI({
+    userId, feature: "TALK_RESPONSE", requestKey,
+    generation: jsonGeneration(
+      [{ role: "system", content: buildGetAiResponsePrompt() }, ...context], reply,
+      MAXIMUM_TOKENS_IN_AI_RESPONSE, "gpt-4o-mini-2024-07-18",
+    ),
   });
-  await recordAIUsage(userId, 1);
-  const content = response.choices[0]?.message.content;
-  if (!content) throw new Error("No response from AI");
-  return { success: true as const, data: JSON.parse(content) };
 }

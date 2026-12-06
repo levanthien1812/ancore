@@ -1,8 +1,12 @@
 "use client";
-import { useTransition, useState, useEffect } from "react";
+import { useTransition, useState, useEffect, useId } from "react";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
+import { Info } from "lucide-react";
 import {
   createQuizSession,
+  createAIQuizSession,
   getLatestIncompleteQuiz,
 } from "@/lib/actions/quiz.actions";
 import { useRouter } from "next/navigation";
@@ -26,6 +30,8 @@ import { format } from "date-fns";
 import { MotionButton } from "../shared/motion-button";
 import { toast } from "sonner";
 import { handlePlayAudio } from "@/lib/utils/handlePlayAudio";
+import { useAIOperation } from "@/lib/hooks/use-ai-usage";
+import { quizCreditUnits } from "@/lib/ai-usage/contract";
 
 const QuizIntro = ({
   wordsToQuizCount,
@@ -40,6 +46,12 @@ const QuizIntro = ({
   const router = useRouter();
   const [progress, setProgress] = useState(0);
   const [showIncompleteDialog, setShowIncompleteDialog] = useState(false);
+  const quizModesTitleId = useId();
+  const ai = useAIOperation("QUIZ_GENERATION");
+  const requiredCredits =
+    ai.cost === undefined
+      ? undefined
+      : ai.cost * quizCreditUnits(wordsToQuizCount);
 
   // Simulated progress logic
   useEffect(() => {
@@ -59,20 +71,33 @@ const QuizIntro = ({
     return () => clearInterval(interval);
   }, [isPending]);
 
-  const handleStartQuiz = () => {
+  const handleStartQuiz = (enhanced = false) => {
     const audio = new Audio("/sounds/loading.mp3");
     handlePlayAudio(audio, {
       loop: true,
     });
     startTransition(async () => {
-      const result = await createQuizSession(wordsToQuizCount, specificWords);
-      if (result.success && result.quizId) {
-        router.push(`/quizzes/${result.quizId}`);
-        localStorage.removeItem("incompleteQuizId");
-      } else {
-        toast.error(result.message || "Failed to start quiz session.");
+      try {
+        const result = enhanced
+          ? await ai.run([wordsToQuizCount, specificWords], (key) =>
+              createAIQuizSession(key, wordsToQuizCount, specificWords),
+            )
+          : await createQuizSession(wordsToQuizCount, specificWords);
+        if (result.success && result.quizId) {
+          router.push(`/quizzes/${result.quizId}`);
+          localStorage.removeItem("incompleteQuizId");
+        } else {
+          toast.error(result.message || "Failed to start quiz session.");
+        }
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Failed to start quiz session.",
+        );
+      } finally {
+        audio.pause();
       }
-      audio.pause();
     });
   };
 
@@ -135,9 +160,9 @@ const QuizIntro = ({
           (Approx. {estimatedTime} {estimatedTime > 1 ? "minutes" : "minute"})
         </p>
       </div>
-      <div className="w-full space-y-2">
+      <div className="w-full gap-2 flex flex-col items-center">
         <MotionButton
-          onClick={handleStartQuiz}
+          onClick={() => handleStartQuiz()}
           size="lg"
           isLoading={isPending}
           className="relative overflow-hidden"
@@ -145,8 +170,72 @@ const QuizIntro = ({
         >
           {isPending
             ? `Preparing quiz (${Math.floor(progress)}%)...`
-            : "Start Quiz"}
+            : "Start Standard Quiz"}
         </MotionButton>
+        {wordsToQuizCount <= 20 && (
+          <div className="flex max-w-full items-center justify-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="h-auto min-h-10 min-w-0 shrink flex-wrap gap-x-3 gap-y-1 py-2 whitespace-normal"
+              disabled={isPending}
+              onClick={() => handleStartQuiz(true)}
+            >
+              <span>Generate AI Quiz</span>
+              <AICreditBadge kind="cost" credits={requiredCredits} />
+            </Button>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="rounded-full text-muted-foreground"
+                  aria-label="Compare Standard and AI quizzes"
+                >
+                  <Info aria-hidden="true" className="size-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                aria-labelledby={quizModesTitleId}
+                align="end"
+                collisionPadding={12}
+                sideOffset={8}
+                className="w-80 max-w-[calc(100vw-2rem)] space-y-3 text-start text-sm"
+              >
+                <h2 id={quizModesTitleId} className="font-semibold">
+                  Compare quiz modes
+                </h2>
+                <dl className="space-y-2">
+                  <div>
+                    <dt className="font-medium">Standard Quiz · Free</dt>
+                    <dd className="text-muted-foreground">
+                      Builds questions from your saved definitions, examples,
+                      and vocabulary.
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-medium">AI Quiz · Up to 20 words</dt>
+                    <dd className="text-muted-foreground">
+                      Rephrases typing clues and can suggest different wrong choices
+                      for multiple-choice questions. The credit cost is shown before
+                      you start.
+                    </dd>
+                  </div>
+                </dl>
+                <p className="text-muted-foreground">
+                  Both modes use the same rules for matching questions and scoring.
+                </p>
+              </PopoverContent>
+            </Popover>
+          </div>
+        )}
+        {ai.remaining !== undefined && (
+          <div role="status">
+            <AICreditBadge kind="balance" credits={ai.remaining} warning={ai.warning} />
+          </div>
+        )}
         {isPending && (
           <div className="bg-muted h-1.5 rounded-full overflow-hidden">
             <div

@@ -1,5 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
 import { Badge } from "../ui/badge";
 import { WordWithMeanings } from "../add-word/add-word-form";
 import { Button } from "../ui/button";
@@ -13,9 +14,10 @@ import {
   Volume2Icon,
 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
-import { buildReviewHintsPrompt } from "@/lib/ai-prompts/review-hints";
-import { useSession } from "next-auth/react";
-import { ReviewPerformance, User, WordMeaning } from "@prisma/client";
+import { generateReviewHint } from "@/lib/actions/ai-usage.actions";
+import { useAIOperation } from "@/lib/hooks/use-ai-usage";
+import { toast } from "sonner";
+import { ReviewPerformance, WordMeaning } from "@prisma/client";
 import { updateWordReview } from "@/lib/actions/review.actions";
 import { useCarousel } from "../ui/carousel";
 import { normalizeText } from "@/lib/utils/normalize-text";
@@ -80,7 +82,7 @@ const FrontFace = ({
   const [hintList, setHintList] = useState<HintList>(INITIAL_HINT_LIST);
   const { scrollNext, canScrollNext } = useCarousel();
   const [isReviewed, setIsReviewed] = useState(false);
-  const session = useSession();
+  const ai = useAIOperation("REVIEW_HINT");
   const wrongAudioRef = useRef<HTMLAudioElement | null>(null);
   const correctAudioRef = useRef<HTMLAudioElement | null>(null);
   const { data: user } = useCurrentUser();
@@ -110,33 +112,18 @@ const FrontFace = ({
       availableHints.antonyms = primaryMeaning?.antonyms;
     return availableHints;
   }, [word]);
+  const hasSavedHints = Object.keys(availableHints).length > 0;
 
   const { mutate: getReviewHintsByAI, isPending: isGettingReviewHintsByAI } =
     useMutation({
       mutationFn: async () => {
-        if (!session.data) return;
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            prompt: buildReviewHintsPrompt(
-              word.word,
-              session.data.user as User,
-            ),
-          }),
-        });
-        if (response.ok) {
-          const data = await response.json();
-          const result = JSON.parse(data.result);
-          return result;
-        }
+        const { data } = await ai.run(word.id, (key) => generateReviewHint(word.id, key));
+        return data;
       },
       mutationKey: ["reviewHints"],
-      onSuccess: (data: Hint | undefined) => {
-        if (!data) return;
-        const hints = Object.keys(data).map((key) => ({
+      onError: (error) => toast.error(error.message),
+      onSuccess: (data: Hint) => {
+        const hints = Object.keys(data).filter((key) => data[key as HintLevel]?.length).map((key) => ({
           field: key as HintLevel,
           value: data[key as HintLevel],
           label: FieldLabelMap[key as HintLevel],
@@ -158,7 +145,7 @@ const FrontFace = ({
     });
 
   const handleClickShowHint = () => {
-    if (Object.keys(availableHints).length === 0) {
+    if (!hasSavedHints) {
       getReviewHintsByAI();
       return;
     } else {
@@ -198,14 +185,13 @@ const FrontFace = ({
 
   const nextHintAvailable = useMemo(() => {
     if (!hintLevel) return false;
-    if (Object.keys(availableHints).length === 0) return false;
     const currentHintIndex = hintList.findIndex(
       (hint) => hint.field === hintLevel,
     );
     return hintList.some(
       (hint, index) => index > currentHintIndex && hint.value,
     );
-  }, [hintList, hintLevel, availableHints]);
+  }, [hintList, hintLevel]);
 
   const handleClickMarkAsFamiliar = () => {
     handlePlayAudio(correctAudioRef.current!);
@@ -297,15 +283,25 @@ const FrontFace = ({
       </div>
       {!isReviewed && !isRepeated && (
         <>
-          {Object.keys(availableHints).length > 0 && !showHint && (
+          {!showHint && (
             <Button
-              className="text-white w-fit mx-auto"
+              className="mx-auto h-auto min-h-9 w-fit max-w-full flex-wrap whitespace-normal text-white"
               onClick={handleClickShowHint}
+              disabled={isGettingReviewHintsByAI}
               variant={"link"}
             >
               <Lightbulb width={16} height={16} className="text-primary-2" />
-              Need a hint?
+              {hasSavedHints ? "Need a hint?" : "Generate AI Hint"}
+              {!hasSavedHints && <AICreditBadge kind="cost" credits={ai.cost} />}
             </Button>
+          )}
+          {!showHint && !hasSavedHints && (
+            <AICreditBadge
+              kind="balance"
+              credits={ai.remaining}
+              warning={ai.warning}
+              className="mb-2 self-center"
+            />
           )}
           <div className="flex justify-between gap-2 ">
             <MotionButton

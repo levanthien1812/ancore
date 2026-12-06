@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AIError } from "@/lib/ai-usage/errors";
 
 class MobileHttpError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -16,7 +17,7 @@ function headersFor(request: Request) {
   if (origin && origin === process.env.MOBILE_WEB_ORIGIN) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
-    headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
   }
   return headers;
 }
@@ -31,6 +32,9 @@ export async function mobileResponse(request: Request, run: () => Promise<unknow
     const body = await run();
     return body === undefined ? new Response(null, { status: 204, headers }) : Response.json(body, { headers });
   } catch (error) {
+    if (error instanceof AIError) {
+      return Response.json({ code: error.code, message: error.message, details: error.details }, { status: error.status, headers });
+    }
     if (error instanceof MobileHttpError) {
       return Response.json({ code: error.code }, { status: error.status, headers });
     }

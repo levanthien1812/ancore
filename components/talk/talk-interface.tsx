@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useTransition, useEffect, useCallback } from "react";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
 import TalkInput from "@/components/talk/talk-input"; // Import the new component
 import TalkConversation from "@/components/talk/talk-conversation";
 import { getChatResponse, saveTalkSession } from "@/lib/actions/ai.actions";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/constants/constant";
 import { toast } from "sonner";
 import { INITIAL_MESSAGE } from "@/lib/constants/initial-values";
+import { useAIOperation } from "@/lib/hooks/use-ai-usage";
 
 const TalkInterface = ({
   initialMessages,
@@ -35,6 +37,7 @@ const TalkInterface = ({
   const [isSaving, startSaveTransition] = useTransition();
   const [activeNudge, setActiveNudge] = useState<string | null>(null);
   const queryClient = useQueryClient(); // Keep queryClient here as it's used for saving
+  const { run: runAI, cost, remaining, warning } = useAIOperation("TALK_RESPONSE");
 
   // Function to speak text using Web Speech API
   const speakText = useCallback((text: string) => {
@@ -102,13 +105,12 @@ const TalkInterface = ({
           content,
         }));
 
-        const result = await getChatResponse(apiHistory);
-
-        if (result && result.success && result.data) {
+        try {
+          const { data } = await runAI(apiHistory, (key) => getChatResponse(apiHistory, key));
           const aiMessage: Message = {
             ...INITIAL_MESSAGE,
             role: "assistant",
-            content: result.data.reply,
+            content: data.reply,
           };
 
           setMessages((prev) => {
@@ -118,29 +120,20 @@ const TalkInterface = ({
               (m) => m.role === "user",
             );
             if (lastUserIndex !== -1) {
-              if (result.data.refinement === "null") {
-                result.data.refinement = null;
-              }
-              if (result.data.explanation === "null") {
-                result.data.explanation = null;
-              }
-              updated[lastUserIndex].refinement = result.data.refinement;
-              updated[lastUserIndex].explanation = result.data.explanation;
-              updated[lastUserIndex].evaluation = result.data.evaluation;
-              updated[lastUserIndex].speakingSuggestions =
-                result.data.speakingSuggestions;
+              const { refinement, explanation, evaluation, speakingSuggestions } = data;
+              updated[lastUserIndex] = { ...updated[lastUserIndex], refinement, explanation, evaluation, speakingSuggestions };
             }
             return [...updated, aiMessage]; // Ensure aiMessage is added before speaking
           });
 
           // Speak the AI message after it's rendered
           speakText(aiMessage.content);
-        } else {
-          toast.error("Failed to get AI response.");
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Failed to get AI response.");
         }
       });
     },
-    [speakText],
+    [runAI, speakText],
   );
 
   const handleSendMessage = useCallback(
@@ -206,6 +199,12 @@ const TalkInterface = ({
           onRegenerate={handleRegenerate}
         />
       </div>
+      {remaining !== undefined && (
+        <div className="flex flex-wrap items-center gap-2">
+          <AICreditBadge kind="cost" credits={cost} unit="per AI response" />
+          <AICreditBadge kind="balance" credits={remaining} warning={warning} />
+        </div>
+      )}
       <TalkInput
         onSendMessage={handleSendMessage}
         isProcessing={isPending}

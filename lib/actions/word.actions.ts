@@ -1,6 +1,7 @@
 "use server";
 import { changeWord, changeWords, findOwnedWord, findWordByText, findWords, listWords, removeWords, storeWord } from "@/lib/words/library";
 import { autofillWord } from "@/lib/words/autofill";
+import { aiAction } from "@/lib/ai-usage/web-action";
 import { prisma } from "@/db/prisma";
 import { dailyWord } from "@/lib/dashboard/daily-word";
 import { recentWords, notableWords, learningStreak, wordCountsByPeriod, learnedWordsCount, wordsThisWeek, wordsLastWeek, weekComparison, bestDay, wordsAddedToday, wordProgress } from "@/lib/dashboard/words";
@@ -153,7 +154,8 @@ export const checkWordExists = async (word: string) =>
 export const fillWithAI = async (
   word: string,
   additionalInfo?: Parameters<typeof autofillWord>[2],
-) => authenticationAction((userId) => autofillWord(userId, word, additionalInfo));
+  requestKey?: string,
+) => aiAction((userId) => autofillWord(userId, word, additionalInfo, requestKey));
 
 export const getWordOfTheDay = async () =>
   settingsAction(async (userId, settings) => (await dailyWord(userId, settings)).word);

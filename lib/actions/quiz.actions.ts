@@ -5,9 +5,16 @@ import { latestIncompleteQuiz, readQuiz, readQuizHistory, recordQuizAnswer, remo
 import { shuffleArray } from "../utils/shuffle-array";
 import { authenticationAction, settingsAction } from "./_helpers";
 import { revalidatePath } from "next/cache";
+import { aiAction } from "@/lib/ai-usage/web-action";
 
 export const createQuizSession = async (wordCount?: number, specificWords?: string[]) =>
   settingsAction((userId, settings) => generateQuiz(userId, settings, { wordCount, wordList: specificWords }));
+
+export const createAIQuizSession = async (requestKey: string, wordCount?: number, specificWords?: string[]) =>
+  aiAction(async (userId) => {
+    const settings = await prisma.userSettings.findUniqueOrThrow({ where: { userId } });
+    return generateQuiz(userId, settings, { wordCount, wordList: specificWords }, { requestKey });
+  });
 
 export const getWordsToQuiz = async (selection: QuizSelection) =>
   settingsAction((userId, settings) => selectQuizWords(userId, settings, selection));

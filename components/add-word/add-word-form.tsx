@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
@@ -61,7 +62,9 @@ import {
 } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { toast } from "sonner";
-import { WordDefinitionOutput } from "@/app/services/fill-word-with-ai";
+import type { WordDefinitionOutput } from "@/lib/words/autofill";
+import { aiUsageStatisticsKey, useAIOperation } from "@/lib/hooks/use-ai-usage";
+import { suggestMissingMeaningFields } from "@/lib/actions/ai-usage.actions";
 import { parseWordFromCambridge } from "@/lib/utils/word-parser-from-cambridge";
 import PasteWordTips from "./paste-word-tips";
 import WordDialog from "../word-card/word-dialog";
@@ -97,6 +100,8 @@ const AddOrEditWordForm = ({
     word?.word || wordOfTheDay?.word || initialWord || "",
   );
   const queryClient = useQueryClient();
+  const autofill = useAIOperation("WORD_AUTOFILL");
+  const enrichment = useAIOperation("WORD_ENRICHMENT");
   const [entryType, setEntryType] = useState<WordType>(
     word?.type || WordType.Word,
   );
@@ -106,6 +111,7 @@ const AddOrEditWordForm = ({
   );
   const [showWordDetail, setShowWordDetail] = useState(false);
   const session = useSession();
+  const userId = session.data?.user.id;
   const [generated, setGenerated] = useState(false);
   const [isPasted, setIsPasted] = useState(false);
   const [state, formAction, isLoading] = useActionState(
@@ -140,16 +146,23 @@ const AddOrEditWordForm = ({
     name: "meanings",
   });
 
-  const setCreationMethod = useCallback((method: WordCreationMethod) => {
-    if (!word) setValue("creationMethod", method);
-  }, [word, setValue]);
+  const setCreationMethod = useCallback(
+    (method: WordCreationMethod) => {
+      if (!word) setValue("creationMethod", method);
+    },
+    [word, setValue],
+  );
 
   const markCambridgeImport = useCallback(() => {
     setCreationMethod(WordCreationMethod.CAMBRIDGE_IMPORT);
   }, [setCreationMethod]);
 
-  const importDictionaryMeanings = (lookupWord: string, imported: SaveWordMeaningFormData[]) => {
-    if (getValues("word").trim().toLowerCase() !== lookupWord.toLowerCase()) return;
+  const importDictionaryMeanings = (
+    lookupWord: string,
+    imported: SaveWordMeaningFormData[],
+  ) => {
+    if (getValues("word").trim().toLowerCase() !== lookupWord.toLowerCase())
+      return;
     const plan = planDictionaryImport(getValues("meanings"), imported);
     const newMeanings = plan.additions.map((meaning) => ({
       ...INITIAL_MEANING,
@@ -167,22 +180,37 @@ const AddOrEditWordForm = ({
     if (plan.replace) replace(newMeanings);
     else append(newMeanings, { shouldFocus: false });
     setCreationMethod(WordCreationMethod.DICTIONARY_API);
-    toast.success(`Added ${newMeanings.length} dictionary ${newMeanings.length === 1 ? "meaning" : "meanings"}.`);
+    toast.success(
+      `Added ${newMeanings.length} dictionary ${newMeanings.length === 1 ? "meaning" : "meanings"}.`,
+    );
     return newMeanings[0];
   };
 
   const { dictionary, dismissDictionary, isLookingUp, selectDictionaryWord } =
     useDictionaryAutofill((result) => {
-      const draft = importDictionaryMeanings(result.word, [dictionaryMeaningFields(result.meanings[0])]);
+      const draft = importDictionaryMeanings(result.word, [
+        dictionaryMeaningFields(result.meanings[0]),
+      ]);
       if (!draft) return;
 
       return (chosen) => {
         const current = getValues("meanings");
         const index = current.findIndex((meaning) => meaning.id === draft.id);
         const meaning = current[index];
-        if (!meaning || meaning.pronunciation !== draft.pronunciation || meaning.usageNotes !== draft.usageNotes) return;
-        setValue(`meanings.${index}.pronunciation`, chosen.pronunciation ?? null, { shouldDirty: true });
-        setValue(`meanings.${index}.usageNotes`, chosen.usageNotes ?? null, { shouldDirty: true });
+        if (
+          !meaning ||
+          meaning.pronunciation !== draft.pronunciation ||
+          meaning.usageNotes !== draft.usageNotes
+        )
+          return;
+        setValue(
+          `meanings.${index}.pronunciation`,
+          chosen.pronunciation ?? null,
+          { shouldDirty: true },
+        );
+        setValue(`meanings.${index}.usageNotes`, chosen.usageNotes ?? null, {
+          shouldDirty: true,
+        });
       };
     });
 
@@ -206,8 +234,11 @@ const AddOrEditWordForm = ({
       return exists;
     },
     onSuccess: (existing, checkedWord) => {
-      if (getValues("word").trim().toLowerCase() !== checkedWord.toLowerCase() &&
-        enteredWord.trim().toLowerCase() !== checkedWord.toLowerCase()) return;
+      if (
+        getValues("word").trim().toLowerCase() !== checkedWord.toLowerCase() &&
+        enteredWord.trim().toLowerCase() !== checkedWord.toLowerCase()
+      )
+        return;
       if (existing) {
         setWordExistsError(
           `The word "${existing.word}" already exists in your vocabulary.`,
@@ -277,8 +308,10 @@ const AddOrEditWordForm = ({
   const { mutate: fillWithAIMutate, isPending: isFillingWithAi } = useMutation({
     mutationKey: ["fillWithAI"], // Stabilize mutation key to avoid overhead during typing
     mutationFn: async (requestedWord: string) => {
-      const responseData = await fillWithAI(requestedWord);
-      return responseData;
+      const { data } = await autofill.run(requestedWord, (key) =>
+        fillWithAI(requestedWord, undefined, key),
+      );
+      return data;
     },
     onSuccess: (data, requestedWord) => {
       if (requestedWord !== enteredWord) return;
@@ -312,6 +345,45 @@ const AddOrEditWordForm = ({
       replace(mappedMeanings);
       setCreationMethod(WordCreationMethod.AI_GENERATED);
     },
+    onError: (error) => toast.error(error.message),
+  });
+
+  const enrich = useMutation({
+    mutationFn: (meaningId: string) =>
+      enrichment.run([word?.id, meaningId], (key) =>
+        suggestMissingMeaningFields(word!.id, meaningId, key),
+      ),
+    onSuccess: ({ data }, meaningId) => {
+      const current = getValues("meanings");
+      const index = current.findIndex((meaning) => meaning.id === meaningId);
+      const meaning = current[index];
+      if (
+        !meaning ||
+        meaning.definition !== data.definition ||
+        (meaning.partOfSpeech || null) !== (data.partOfSpeech || null)
+      ) {
+        toast.info(
+          "The meaning changed. Save the current definition before enriching it.",
+        );
+        return;
+      }
+      if (!meaning.cefrLevel && data.fields.cefrLevel)
+        setValue(`meanings.${index}.cefrLevel`, data.fields.cefrLevel);
+      if (
+        !meaning.examples.some((example) => example.trim()) &&
+        data.fields.examples?.length
+      ) {
+        setValue(`meanings.${index}.examples`, data.fields.examples);
+      }
+      if (!meaning.synonyms?.trim() && data.fields.synonyms)
+        setValue(`meanings.${index}.synonyms`, data.fields.synonyms);
+      toast.success(
+        Object.keys(data.fields).length
+          ? "Suggestions added to the draft. Save to keep them."
+          : "This meaning has no missing fields to fill.",
+      );
+    },
+    onError: (error) => toast.error(error.message),
   });
 
   const handleClickFillWithAi = async () => {
@@ -345,7 +417,12 @@ const AddOrEditWordForm = ({
         debouncedCheckWord(trimmedValue);
       } else {
         if (word) {
-          reset({ ...INITIAL_WORD, id: word.id, creationMethod: word.creationMethod, meanings: [INITIAL_MEANING] });
+          reset({
+            ...INITIAL_WORD,
+            id: word.id,
+            creationMethod: word.creationMethod,
+            meanings: [INITIAL_MEANING],
+          });
         } else {
           reset({ ...INITIAL_WORD, meanings: [INITIAL_MEANING] });
         }
@@ -355,7 +432,15 @@ const AddOrEditWordForm = ({
         setGenerated(false);
       }
     },
-    [debouncedCheckWord, dismissDictionary, reset, setValue, setEnteredWord, word, existingWord],
+    [
+      debouncedCheckWord,
+      dismissDictionary,
+      reset,
+      setValue,
+      setEnteredWord,
+      word,
+      existingWord,
+    ],
   );
 
   const onSubmit = (data: WordWithMeanings) => {
@@ -498,6 +583,9 @@ const AddOrEditWordForm = ({
       queryClient.invalidateQueries({
         queryKey: [QUERY_KEY.GET_WORD, word?.id],
       });
+      if (!word && userId) {
+        void queryClient.invalidateQueries({ queryKey: aiUsageStatisticsKey(userId) });
+      }
 
       if ("goalReached" in state && state.goalReached === true) {
         void queryClient.invalidateQueries({ queryKey: ["notifications"] });
@@ -513,7 +601,7 @@ const AddOrEditWordForm = ({
 
       onClose();
     }
-  }, [state, onClose, queryClient, word]);
+  }, [state, onClose, queryClient, userId, word]);
 
   return (
     <>
@@ -565,7 +653,7 @@ const AddOrEditWordForm = ({
           <div className="w-full p-2 sm:p-4 border border-gray-200 rounded-b-lg">
             <div className="grid grid-cols-1 md:grid-cols-12">
               <div className="col-span-7 pe-0 border-e-0 md:pe-4 md:border-e">
-                <div className="flex gap-2 items-end">
+                <div className="flex flex-wrap items-end gap-2">
                   <WordSuggest
                     enteredWord={enteredWord}
                     setEnteredWord={handleWordChange}
@@ -578,7 +666,9 @@ const AddOrEditWordForm = ({
                   <Button
                     type="button"
                     variant={"magic"}
+                    className="h-auto min-h-9 max-w-full flex-wrap whitespace-normal"
                     onClick={handleClickFillWithAi}
+                    aria-label={isPasted ? "Autofill with AI" : undefined}
                     disabled={
                       enteredWord.trim().length === 0 ||
                       isFillingWithAi ||
@@ -591,13 +681,30 @@ const AddOrEditWordForm = ({
                       : isFillingWithAi
                         ? "✨ Generating..."
                         : generated
-                          ? `Generated by AI`
-                          : `✨ Auto-fill details`}
+                          ? "Generated by AI"
+                          : "✨ Autofill with AI"}
+                    {!isPasted && !isFillingWithAi && !generated && (
+                      <AICreditBadge kind="cost" credits={autofill.cost} />
+                    )}
                   </Button>
                 </div>
+                <div className="flex justify-end">
+                  <AICreditBadge
+                    kind="balance"
+                    credits={autofill.remaining}
+                    warning={autofill.warning}
+                    className="mt-2"
+                  />
+                </div>
                 {isLookingUp && (
-                  <p role="status" className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                  <p
+                    role="status"
+                    className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground"
+                  >
+                    <Loader2
+                      aria-hidden="true"
+                      className="size-4 animate-spin"
+                    />
                     Looking up dictionary meanings…
                   </p>
                 )}
@@ -756,6 +863,17 @@ const AddOrEditWordForm = ({
                   errors={state?.errors?.meanings}
                   entryType={entryType}
                   count={fields.length}
+                  onEnrich={
+                    word?.meanings.some(
+                      (meaning) => meaning.id === meanings[index]?.id,
+                    )
+                      ? enrich.mutate
+                      : undefined
+                  }
+                  enrichmentCost={enrichment.cost}
+                  enrichmentRemaining={enrichment.remaining}
+                  enrichmentWarning={enrichment.warning}
+                  isEnriching={enrich.isPending}
                 />
               ))}
             </div>

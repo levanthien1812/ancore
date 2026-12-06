@@ -1,6 +1,6 @@
 import type { User } from "@prisma/client";
 
-export function buildReviewHintsPrompt(word: string, user: User): string {
+export function buildReviewHintsPrompt(word: string, user: Pick<User, "level">, meaning: string): string {
   const userInfo = `The user is a ${user.level} learner.`;
 
   return `
@@ -8,6 +8,7 @@ export function buildReviewHintsPrompt(word: string, user: User): string {
     ${userInfo}
 
     The target word is "${word}".
+    Use this specific meaning: ${meaning}
     Your task is to generate a set of hints to help the user guess this word.
 
     Respond ONLY with a valid JSON object that strictly matches this structure:

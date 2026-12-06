@@ -1,6 +1,6 @@
 import { User } from "@prisma/client";
 
-export function buildWordOfTheDayPrompt(user: User): string {
+export function buildWordOfTheDayPrompt(user: Pick<User, "level" | "topics">): string {
   let userInfo;
   if (user.topics && user.topics.length > 0) {
     userInfo = `a ${user.level} learner interested in topics: ${user.topics}.`;

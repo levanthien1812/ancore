@@ -4,6 +4,7 @@ import { Mic, Send, Trash, Square, Loader2, Check } from "lucide-react";
 import IconDisplay from "../shared/icon-display";
 import { transcribeAudio } from "@/lib/actions/ai.actions";
 import { MAXIMUM_RECORDING_TIME } from "@/lib/constants/constant";
+import { useAIOperation } from "@/lib/hooks/use-ai-usage";
 
 const Recording = ({
   onTranscriptionComplete,
@@ -18,6 +19,7 @@ const Recording = ({
   const [recordingTime, setRecordingTime] = useState(0);
   const [recordingBlob, setRecordingBlob] = useState<Blob | null>(null);
   const [isPending, startTransition] = useTransition();
+  const { run: runAI } = useAIOperation("TALK_TRANSCRIPTION");
   const [transcriptionError, setTranscriptionError] = useState<string | null>(
     null,
   );
@@ -25,6 +27,15 @@ const Recording = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const recordingRevision = useRef(0);
+
+  const stopRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state !== "recording") return;
+    recorder.stop();
+    setIsRecording(false);
+    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+  };
 
   const startRecording = async () => {
     try {
@@ -38,34 +49,26 @@ const Recording = ({
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        const url = URL.createObjectURL(blob);
+        const blob = new Blob(chunksRef.current, { type: mediaRecorder.mimeType || "audio/webm" });
         setRecordingBlob(blob); // Keep blob to enable discard if transcription fails
         transcribeAndSend(blob); // Directly transcribe and send
         stream.getTracks().forEach((track) => track.stop());
       };
 
       mediaRecorder.start();
+      recordingRevision.current++;
       setIsRecording(true);
       setRecordingTime(0);
       setTranscriptionError(null);
 
+      let seconds = 0;
       timerIntervalRef.current = setInterval(() => {
-        setRecordingTime((prev) => prev + 1);
+        seconds++;
+        setRecordingTime(seconds);
+        if (seconds >= MAXIMUM_RECORDING_TIME) stopRecording();
       }, 1000);
     } catch (err) {
       console.error("Error accessing microphone:", err);
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      if (timerIntervalRef.current) {
-        clearInterval(timerIntervalRef.current);
-      }
-      // Transcription is now triggered in mediaRecorder.onstop
     }
   };
 
@@ -88,35 +91,30 @@ const Recording = ({
     async (blob: Blob) => {
       startTransition(async () => {
         const formData = new FormData();
-        const file = new File([blob], "recording.webm", {
-          type: "audio/webm",
-        });
+        const extension = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
+        const file = new File([blob], `recording.${extension}`, { type: blob.type });
         formData.append("file", file);
 
-        const result = await transcribeAudio(formData);
-        if (result.success && result.text) {
-          onTranscriptionComplete(result.text); // Directly send the text
+        try {
+          const { data: text } = await runAI(recordingRevision.current, (key) => transcribeAudio(formData, key));
+          onTranscriptionComplete(text);
           handleDiscard(); // Clear recorder for next turn
-        } else {
-          console.error(result.message);
-          setTranscriptionError(
-            result.message || "Failed to transcribe audio.",
-          );
+        } catch (error) {
+          setTranscriptionError(error instanceof Error ? error.message : "Failed to transcribe audio.");
         }
       });
     },
-    [onTranscriptionComplete, handleDiscard],
+    [onTranscriptionComplete, handleDiscard, runAI],
   );
-
-  useEffect(() => {
-    if (isRecording && recordingTime >= MAXIMUM_RECORDING_TIME) {
-      stopRecording();
-    }
-  }, [isRecording, recordingTime]);
 
   useEffect(() => {
     return () => {
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.stream.getTracks().forEach((track) => track.stop());
+      }
     };
   }, []);
 
