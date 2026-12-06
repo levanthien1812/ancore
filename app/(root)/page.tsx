@@ -7,6 +7,7 @@ import { OnboardingDialog } from "@/components/home/onboarding-dialog";
 import WordOfTheDay from "@/components/home/word-of-the-day";
 import DailyHeatMap from "@/components/home/daily-heat-map";
 import WordProgressChart from "@/components/home/line-chart";
+import { AIUsageDashboard } from "@/components/home/ai-usage-dashboard";
 
 export default async function Home() {
   return (
@@ -38,6 +39,7 @@ export default async function Home() {
           <WordOfTheDay />
         </div>
       </div>
+      <AIUsageDashboard />
     </div>
   );
 }

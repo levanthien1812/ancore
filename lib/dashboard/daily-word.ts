@@ -1,55 +1,58 @@
-import type { UserSettings } from "@prisma/client";
-import { formatInTimeZone } from "date-fns-tz";
-import { unstable_cache } from "next/cache";
+import type { UserLevel, UserSettings } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/db/prisma";
+import samples from "@/db/sample-data/sample-words.json";
 import { buildWordOfTheDayPrompt } from "@/lib/ai-prompts/word-of-the-day";
+import { AIError } from "@/lib/ai-usage/errors";
+import { jsonGeneration } from "@/lib/ai-usage/provider";
+import { runAI, utcPeriods } from "@/lib/ai-usage/service";
 import { CEFRLevel } from "@/lib/constants/enums";
-import { checkQuotaForUser, recordAIUsage } from "@/lib/words/ai-quota";
 
 const suggestion = z.object({
-  word: z.string().trim().min(1),
-  pronunciation: z.string(),
+  word: z.string().trim().min(1).max(255),
+  pronunciation: z.string().max(150),
   cefrLevel: z.enum(CEFRLevel),
   meanings: z.array(z.object({
-    definition: z.string().trim().min(1), partOfSpeech: z.string(), examples: z.array(z.string()),
-  })).min(1),
+    definition: z.string().trim().min(1).max(1000), partOfSpeech: z.string().max(60),
+    examples: z.array(z.string().max(500)).max(5),
+  })).min(1).max(5),
 });
-type DailyWord = z.infer<typeof suggestion>;
-type Result = { word: DailyWord | null; reason?: "quota" | "unavailable" };
-class SuggestionUnavailable extends Error {
-  constructor(readonly reason: NonNullable<Result["reason"]>) { super(reason); }
-}
-
-const inFlight = new Map<string, Promise<Result>>();
+export type DailyWord = z.infer<typeof suggestion>;
+const levels: Record<UserLevel, CEFRLevel[]> = {
+  Beginner: [CEFRLevel.A1, CEFRLevel.A2], Intermediate: [CEFRLevel.B1, CEFRLevel.B2], Advanced: [CEFRLevel.C1, CEFRLevel.C2],
+};
+const curated = samples.flatMap(({ word, meanings }) => {
+  const first = meanings[0];
+  const parsed = suggestion.safeParse({
+    word, pronunciation: first && "pronunciation" in first ? first.pronunciation : "", cefrLevel: first?.cefrLevel,
+    meanings: meanings.map((meaning) => ({ ...meaning, examples: meaning.examples.split("|") })),
+  });
+  return parsed.success ? [parsed.data] : [];
+});
 
 export async function dailyWord(
-  userId: string, settings: Pick<UserSettings, "timezone" | "wordOfTheDayEnabled">,
-): Promise<Result> {
+  userId: string, settings: Pick<UserSettings, "wordOfTheDayEnabled">,
+): Promise<{ word: DailyWord | null; reason?: "unavailable" }> {
   if (!settings.wordOfTheDayEnabled) return { word: null };
-  const timezone = settings.timezone || "UTC";
-  const day = formatInTimeZone(new Date(), timezone, "yyyy-MM-dd");
-  const key = `${userId}:${timezone}:${day}`;
-  const previous = inFlight.get(key);
-  if (previous) return previous;
-  const read = unstable_cache(async () => {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new SuggestionUnavailable("unavailable");
-    if (!(await checkQuotaForUser(userId)).success) throw new SuggestionUnavailable("quota");
-    const { generateWordOfTheDayWithAI } = await import("@/app/services/generate-word-of-the-day-with-ai")
-      .catch(() => { throw new SuggestionUnavailable("unavailable"); });
-    const result = suggestion.safeParse(await generateWordOfTheDayWithAI(buildWordOfTheDayPrompt(user)));
-    if (!result.success) throw new SuggestionUnavailable("unavailable");
-    await recordAIUsage(userId, 1);
-    return result.data;
-  }, ["dashboard-daily-word-v1", key], { revalidate: 86400 });
-  const request = read()
-    .then((word): Result => ({ word }))
-    .catch((error: unknown): Result => {
-      if (error instanceof SuggestionUnavailable) return { word: null, reason: error.reason };
-      throw error;
-    })
-    .finally(() => inFlight.delete(key));
-  inFlight.set(key, request);
-  return request;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { level: true } });
+  if (!user) return { word: null };
+  const { date, resetAt } = utcPeriods(new Date());
+  const candidates = curated.filter((word) => levels[user.level].includes(word.cefrLevel));
+  if (candidates.length) return { word: candidates[Math.floor(date.getTime() / 86400000) % candidates.length] };
+
+  try {
+    const prompt = buildWordOfTheDayPrompt({ level: user.level, topics: null });
+    const { data } = await runAI({
+      userId: null, feature: "WORD_OF_THE_DAY",
+      cache: { version: "daily-word-v1", validUntil: resetAt },
+      fingerprint: [date.toISOString(), user.level, prompt, 550],
+      generation: jsonGeneration([{ role: "user", content: prompt }], suggestion.refine(
+        (word) => levels[user.level].includes(word.cefrLevel),
+      ), 550),
+    });
+    return { word: data };
+  } catch (error) {
+    if (error instanceof AIError) return { word: null, reason: "unavailable" };
+    throw error;
+  }
 }

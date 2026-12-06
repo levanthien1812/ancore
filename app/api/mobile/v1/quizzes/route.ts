@@ -25,7 +25,7 @@ const query = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("session"), quizId: id }),
 ]);
 const action = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("start"), words: words.optional() }),
+  z.object({ action: z.literal("start"), words: words.optional(), enhanced: z.boolean().optional() }),
   z.object({ action: z.literal("answer"), quizId: id, answerId: id, value: z.string().max(24000).nullable(), duration, retry: z.boolean().optional() }),
   z.object({ action: z.literal("pause"), quizId: id, duration }),
   z.object({ action: z.literal("finish"), quizId: id, duration }),
@@ -74,9 +74,10 @@ export function POST(request: Request) {
     const input = await readMobileInput(request, action, 96 * 1024);
     switch (input.action) {
       case "start": {
-        const result = await generateQuiz(userId, settings, { wordList: input.words });
+        const result = await generateQuiz(userId, settings, { wordList: input.words },
+          input.enhanced ? { requestKey: request.headers.get("Idempotency-Key") } : undefined);
         if (!result.quizId) rejectMobileRequest(409, "QUIZ_NO_QUESTIONS");
-        return { id: result.quizId };
+        return { id: result.quizId, usage: result.usage };
       }
       case "retry": {
         const quiz = await retryQuiz(userId, input.quizId);

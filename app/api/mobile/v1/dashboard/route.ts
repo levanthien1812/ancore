@@ -70,7 +70,6 @@ export function GET(request: Request) {
       case "activity": return monthlyActivity(userId, input.year, input.month);
       case "daily-word": {
         const result = await dailyWord(userId, await requireSettings(userId));
-        if (result.reason === "quota") rejectMobileRequest(429, "DASHBOARD_DAILY_WORD_QUOTA");
         if (result.reason === "unavailable") rejectMobileRequest(503, "DASHBOARD_DAILY_WORD_UNAVAILABLE");
         return result.word;
       }

@@ -38,13 +38,9 @@ export function POST(request: Request) {
   return mobileResponse(request, async () => {
     const user = await getMobileUser(request);
     if (!user) rejectMobileRequest(401, "INVALID_SESSION");
-    const result = await transcribeTalkAudio(user.id, await readRecording(request));
-    if (!result.success) {
-      if (result.reason === "quota") rejectMobileRequest(429, "TALK_QUOTA_REACHED");
-      rejectMobileRequest(502, "TALK_TRANSCRIPTION_FAILED");
-    }
-    const text = result.text.trim();
-    if (!text) rejectMobileRequest(422, "TALK_NO_SPEECH");
-    return { text };
+    const { data: text, usage } = await transcribeTalkAudio(
+      user.id, await readRecording(request), request.headers.get("Idempotency-Key"),
+    );
+    return { text, usage };
   });
 }

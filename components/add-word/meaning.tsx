@@ -1,5 +1,6 @@
 "use client";
 import { useState, memo, useEffect, useRef } from "react";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -54,6 +55,11 @@ interface MeaningProps {
   errors: string[] | undefined;
   entryType: WordType;
   count: number;
+  onEnrich?: (meaningId: string) => void;
+  enrichmentCost?: number;
+  enrichmentRemaining?: number;
+  enrichmentWarning?: boolean;
+  isEnriching: boolean;
 }
 
 const Meaning = memo(function Meaning({
@@ -67,14 +73,20 @@ const Meaning = memo(function Meaning({
   errors,
   count,
   entryType,
+  onEnrich,
+  enrichmentCost,
+  enrichmentRemaining,
+  enrichmentWarning,
+  isEnriching,
 }: MeaningProps) {
   const [isOpen, setIsOpen] = useState(true);
 
-  const examples =
-    useWatch({
-      control,
-      name: `meanings.${index}.examples`,
-    }) || [];
+  const meaning = useWatch({ control, name: `meanings.${index}` });
+  const examples = meaning?.examples || [];
+  const hasMissingDetails =
+    (entryType === WordType.Word && !meaning?.cefrLevel) ||
+    !examples.some((example) => example.trim()) ||
+    !meaning?.synonyms?.trim();
 
   const prevExamplesLengthRef = useRef(examples.length);
   useEffect(() => {
@@ -118,7 +130,8 @@ const Meaning = memo(function Meaning({
       const current = examples.filter((ex) => ex.trim() !== "");
       const combined = [...current, ...newItems].slice(0, MAXIMUM_EXAMPLES);
       updateExamples(combined.length > 0 ? combined : [""]);
-      if (fromCambridge && combined.length > current.length) onCambridgeImport();
+      if (fromCambridge && combined.length > current.length)
+        onCambridgeImport();
       toast.success(`Imported ${newItems.length} example(s) from clipboard`);
     }
   };
@@ -237,12 +250,19 @@ const Meaning = memo(function Meaning({
   const handleSetAsPrimary = () => {
     // move primary meaning to the begining
     const meanings = getValues("meanings");
-    setValue("meanings", [meanings[index], ...meanings.slice(0, index), ...meanings.slice(index + 1)]);
+    setValue("meanings", [
+      meanings[index],
+      ...meanings.slice(0, index),
+      ...meanings.slice(index + 1),
+    ]);
   };
 
-  const partsOfSpeech = entryType === WordType.Word ? PARTS_OF_SPEECH_WORDS : PARTS_OF_SPEECH_PHRASES;
+  const partsOfSpeech =
+    entryType === WordType.Word
+      ? PARTS_OF_SPEECH_WORDS
+      : PARTS_OF_SPEECH_PHRASES;
 
-  return (
+  const editor = (
     <div className="px-2 sm:px-4 py-3 first:border-t-0 border-t border-gray-200">
       <div className="flex items-center gap-2">
         {count > 1 && (
@@ -263,9 +283,10 @@ const Meaning = memo(function Meaning({
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {field.value && !partsOfSpeech.some((part) => part === field.value) && (
-                    <SelectItem value={field.value}>{field.value}</SelectItem>
-                  )}
+                  {field.value &&
+                    !partsOfSpeech.some((part) => part === field.value) && (
+                      <SelectItem value={field.value}>{field.value}</SelectItem>
+                    )}
                   {partsOfSpeech.map((part) => (
                     <SelectItem key={part} value={part}>
                       {part}
@@ -285,17 +306,7 @@ const Meaning = memo(function Meaning({
             Primary
           </span>
         )}
-        <IconDisplay
-          icon={ChevronUp}
-          asButton
-          size="sm"
-          onClick={() => setIsOpen(!isOpen)}
-          iconColor="text-gray-600"
-          additionalClasses={cn(
-            "transition-transform duration-200",
-            !isOpen && "rotate-180",
-          )}
-        />
+
         <Popover>
           <PopoverTrigger asChild>
             <IconDisplay icon={Ellipsis} iconColor="text-primary" asButton />
@@ -319,169 +330,208 @@ const Meaning = memo(function Meaning({
             </div>
           </PopoverContent>
         </Popover>
+        <IconDisplay
+          icon={ChevronUp}
+          asButton
+          size="sm"
+          onClick={() => setIsOpen(!isOpen)}
+          iconColor="text-gray-600"
+          additionalClasses={cn(
+            "transition-transform duration-200",
+            !isOpen && "rotate-180",
+          )}
+        />
       </div>
       {isOpen && (
-        <div className="border rounded-md p-2 sm:p-4 grid grid-cols-1 md:grid-cols-12 mt-2">
-          <div className="col-span-7 pe-0 border-e-0 md:pe-4 md:border-e space-y-3">
-            {errors && <FieldError error={errors.join("\n")} />}
-            <div className="grid gap-1">
-              <Label htmlFor="definition" className="text-right">
-                Definition
-              </Label>
-              <Textarea
-                id="definition"
-                required
-                {...register(`meanings.${index}.definition`)}
-                onPaste={handlePasteDefinition}
-              />
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="pronunciation" className="text-right">
-                Pronunciation
-              </Label>
-              <div className="flex gap-1">
-                <Input
-                  id="pronunciation"
-                  {...register(`meanings.${index}.pronunciation`)}
-                  onPaste={handlePastePronunciation}
+        <div className="space-y-2">
+          <div className="border rounded-md p-2 sm:p-4 grid grid-cols-1 md:grid-cols-12 mt-2">
+          <div className="pe-0 border-e-0 md:col-span-7 md:pe-4 md:border-e space-y-3">
+              {errors && <FieldError error={errors.join("\n")} />}
+              <div className="grid gap-1">
+                <Label htmlFor="definition" className="text-right">
+                  Definition
+                </Label>
+                <Textarea
+                  id="definition"
+                  required
+                  {...register(`meanings.${index}.definition`)}
+                  onPaste={handlePasteDefinition}
                 />
-                <Button
-                  type="button"
-                  onClick={() => handlePlayPronunciation(getValues("word"))}
-                  variant="ghost"
-                  disabled={!getValues("word")}
-                >
-                  <Volume2Icon
-                    width={14}
-                    height={14}
-                    className="text-gray-600"
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="pronunciation" className="text-right">
+                  Pronunciation
+                </Label>
+                <div className="flex gap-1">
+                  <Input
+                    id="pronunciation"
+                    {...register(`meanings.${index}.pronunciation`)}
+                    onPaste={handlePastePronunciation}
                   />
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground"></p>
-            </div>
-            <div className="grid gap-1">
-              <Label className="text-right">
-                Examples{" "}
-                <span className="text-sm text-gray-500">
-                  ({examples.length}/10)
-                </span>
-              </Label>
-              <div className="space-y-1" onPaste={handlePaste}>
-                {examples.map((ex, exIdx) => (
-                  <div key={exIdx} className="flex gap-1">
-                    <Input
-                      id={`example-input-${index}-${exIdx}`}
-                      value={ex}
-                      onChange={(e) =>
-                        handleExampleChange(exIdx, e.target.value)
-                      }
-                    />
-                    <Button
-                      type="button"
-                      onClick={() => removeExample(exIdx)}
-                      variant="ghost"
-                    >
-                      <Trash width={14} height={14} className="text-red-600" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-              {examples.length < MAXIMUM_EXAMPLES && (
-                <div className="flex justify-end items-end mt-1 gap-2">
                   <Button
-                    variant={"outline"}
                     type="button"
-                    onClick={addExample}
-                    size={"sm"}
-                    className="h-7"
+                    onClick={() => handlePlayPronunciation(getValues("word"))}
+                    variant="ghost"
+                    disabled={!getValues("word")}
                   >
-                    <Plus width={14} height={14} className="text-blue-600" />
-                    Add example
+                    <Volume2Icon
+                      width={14}
+                      height={14}
+                      className="text-gray-600"
+                    />
                   </Button>
                 </div>
-              )}
-            </div>
-          </div>
-          <div className="col-span-5  mt-3 md:mt-0 ps-0 md:ps-4 space-y-3">
-            <div className="grid gap-1">
-              <Label htmlFor="cefrLevel" className="text-right">
-                CEFR Level
-              </Label>
-              <Controller
-                control={control}
-                name={`meanings.${index}.cefrLevel`}
-                render={({ field }) => (
-                  <Select
-                    onValueChange={field.onChange}
-                    value={field.value || undefined}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select CEFR level" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {CEFR_LEVELS.map((level) => (
-                          <SelectItem key={level} value={level}>
-                            {level}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+                <p className="text-xs text-muted-foreground"></p>
+              </div>
+              <div className="grid gap-1">
+                <Label className="text-right">
+                  Examples{" "}
+                  <span className="text-sm text-gray-500">
+                    ({examples.length}/10)
+                  </span>
+                </Label>
+                <div className="space-y-1" onPaste={handlePaste}>
+                  {examples.map((ex, exIdx) => (
+                    <div key={exIdx} className="flex gap-1">
+                      <Input
+                        id={`example-input-${index}-${exIdx}`}
+                        value={ex}
+                        onChange={(e) =>
+                          handleExampleChange(exIdx, e.target.value)
+                        }
+                      />
+                      <Button
+                        type="button"
+                        onClick={() => removeExample(exIdx)}
+                        variant="ghost"
+                      >
+                        <Trash
+                          width={14}
+                          height={14}
+                          className="text-red-600"
+                        />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                {examples.length < MAXIMUM_EXAMPLES && (
+                  <div className="flex justify-end items-end mt-1 gap-2">
+                    <Button
+                      variant={"outline"}
+                      type="button"
+                      onClick={addExample}
+                      size={"sm"}
+                      className="h-7"
+                    >
+                      <Plus width={14} height={14} className="text-blue-600" />
+                      Add example
+                    </Button>
+                  </div>
                 )}
-              />
+              </div>
             </div>
-            <div className="grid gap-1">
-              <Label htmlFor="guideWord" className="text-right">
-                Guide Word
-              </Label>
-              <Input
-                id="guideWord"
-                {...register(`meanings.${index}.guideWord`)}
-              />
-              <p className="text-xs text-muted-foreground">
-                A word that helps clarify the meaning
-              </p>
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="synonyms" className="text-right">
-                Synonyms
-              </Label>
-              <Input
-                id="synonyms"
-                {...register(`meanings.${index}.synonyms`)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Seperate with commas
-              </p>
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="antonyms" className="text-right">
-                Antonyms
-              </Label>
-              <Input
-                id="antonyms"
-                {...register(`meanings.${index}.antonyms`)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Seperate with commas
-              </p>
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="usage-notes" className="text-right">
-                Usage Notes
-              </Label>
-              <Textarea
-                id="usage-notes"
-                {...register(`meanings.${index}.usageNotes`)}
-              />
+          <div className="mt-3 ps-0 md:col-span-5 md:mt-0 md:ps-4 space-y-3">
+              <div className="grid gap-1">
+                <Label htmlFor="cefrLevel" className="text-right">
+                  CEFR Level
+                </Label>
+                <Controller
+                  control={control}
+                  name={`meanings.${index}.cefrLevel`}
+                  render={({ field }) => (
+                    <Select
+                      onValueChange={field.onChange}
+                      value={field.value || undefined}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Select CEFR level" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {CEFR_LEVELS.map((level) => (
+                            <SelectItem key={level} value={level}>
+                              {level}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="guideWord" className="text-right">
+                  Guide Word
+                </Label>
+                <Input
+                  id="guideWord"
+                  {...register(`meanings.${index}.guideWord`)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  A word that helps clarify the meaning
+                </p>
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="synonyms" className="text-right">
+                  Synonyms
+                </Label>
+                <Input
+                  id="synonyms"
+                  {...register(`meanings.${index}.synonyms`)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Seperate with commas
+                </p>
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="antonyms" className="text-right">
+                  Antonyms
+                </Label>
+                <Input
+                  id="antonyms"
+                  {...register(`meanings.${index}.antonyms`)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Seperate with commas
+                </p>
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="usage-notes" className="text-right">
+                  Usage Notes
+                </Label>
+                <Textarea
+                  id="usage-notes"
+                  {...register(`meanings.${index}.usageNotes`)}
+                />
+              </div>
             </div>
           </div>
+          {onEnrich && meaning && hasMissingDetails && (
+            <div className="col-span-full mt-2 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-auto min-h-8 max-w-full flex-wrap py-1 whitespace-normal"
+                disabled={isEnriching}
+                onClick={() => onEnrich(meaning.id)}
+              >
+                {isEnriching ? "Finding missing details…" : "Fill missing details with AI"}
+                {!isEnriching && <AICreditBadge kind="cost" credits={enrichmentCost} />}
+              </Button>
+              <AICreditBadge
+                kind="balance"
+                credits={enrichmentRemaining}
+                warning={enrichmentWarning}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>
   );
+
+  return <div>{editor}</div>;
 });
 
 export default Meaning;

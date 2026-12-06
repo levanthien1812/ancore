@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { AICreditBadge } from "@/components/shared/ai-credit-badge";
 import {
   Dialog,
   DialogContent,
@@ -21,7 +22,8 @@ import { PARTS_OF_SPEECH_WORDS } from "@/lib/constants/enums";
 import { useMutation } from "@tanstack/react-query";
 import { fillWithAI } from "@/lib/actions/word.actions";
 import { toast } from "sonner";
-import { WordDefinitionOutput } from "@/app/services/fill-word-with-ai";
+import type { WordDefinitionOutput } from "@/lib/words/autofill";
+import { useAIOperation } from "@/lib/hooks/use-ai-usage";
 
 interface AiMeaningSuggestProps {
   enteredWord: string;
@@ -35,6 +37,7 @@ const AiMeaningSuggest = ({
   onSuccess,
 }: AiMeaningSuggestProps) => {
   const [isOpen, setIsOpen] = useState(false);
+  const ai = useAIOperation("WORD_AUTOFILL");
   const [relatedTo, setRelatedTo] = useState("");
   const [selectedPos, setSelectedPos] = useState<string | undefined>(undefined);
   const [integrationMode, setIntegrationMode] = useState<"append" | "replace">(
@@ -47,15 +50,13 @@ const AiMeaningSuggest = ({
       const currentDefinitions = existingMeanings
         .map((m) => m.definition)
         .filter(Boolean);
-      return await fillWithAI(enteredWord, {
-        pos,
-        avoidMeanings: currentDefinitions,
-        relatedTo,
-      });
+      const extra = { pos, avoidMeanings: currentDefinitions, relatedTo };
+      const { data } = await ai.run([enteredWord, extra], (key) => fillWithAI(enteredWord, extra, key));
+      return data;
     },
     onSuccess: (data) => {
       if (data && data.meanings && data.meanings.length > 0) {
-        onSuccess(data as WordDefinitionOutput, integrationMode);
+        onSuccess(data, integrationMode);
         setIsOpen(false);
       } else {
         toast.error(
@@ -63,6 +64,7 @@ const AiMeaningSuggest = ({
         );
       }
     },
+    onError: (error) => toast.error(error.message),
   });
 
   return (
@@ -140,8 +142,10 @@ const AiMeaningSuggest = ({
             </Select>
           </div>
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <AICreditBadge kind="balance" credits={ai.remaining} warning={ai.warning} />
           <Button
+            className="h-auto min-h-9 max-w-full flex-wrap whitespace-normal"
             onClick={() => addMeaningWithAIMutate(selectedPos)}
             disabled={isPending}
             isLoading={isPending}
@@ -149,6 +153,7 @@ const AiMeaningSuggest = ({
             {integrationMode === "replace"
               ? "Generate & Replace"
               : "Generate & Append"}
+            <AICreditBadge kind="cost" credits={ai.cost} />
           </Button>
         </div>
       </DialogContent>

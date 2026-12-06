@@ -1,6 +1,6 @@
 "use client";
 import { useSession } from "next-auth/react";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useState, useTransition } from "react";
 import { Bookmark, EllipsisIcon } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
 import AddOrEditWord from "../add-word/add-word";
@@ -13,8 +13,9 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
+import { untilNextUtcDay } from "@/lib/ai-usage/contract";
 export interface WordOfTheDay {
   word: string;
   pronunciation: string;
@@ -30,65 +31,24 @@ const WordOfTheDay = () => {
   const { status } = useSession();
   const { data: user, isPending: isLoadingUser } = useCurrentUser();
   const queryClient = useQueryClient();
-  const [wordOfTheDay, setWordOfTheDay] = useState<WordOfTheDay | null>(null);
-  const [isLoadingWord, setIsLoadingWord] = useState(true);
   const [notification, setNotification] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const isEnabled = user?.settings?.wordOfTheDayEnabled ?? true;
-
-  const loadWordOfTheDay = useCallback(async () => {
-    if (status !== "authenticated" || !isEnabled) {
-      setWordOfTheDay(null);
-      setIsLoadingWord(false);
-      return;
-    }
-
-    setNotification(null);
-    setIsLoadingWord(true);
-
-    const cachedWordOfTheDay = localStorage.getItem("wordOfTheDay");
-    if (cachedWordOfTheDay) {
-      const { word, date } = JSON.parse(cachedWordOfTheDay);
-      if (word && new Date(date).toDateString() === new Date().toDateString()) {
-        setWordOfTheDay(word);
-        setIsLoadingWord(false);
-        return;
-      } else {
-        localStorage.removeItem("wordOfTheDay");
-      }
-    }
-
-    try {
-      const result = await getWordOfTheDay();
-      setWordOfTheDay(result);
-      if (result) {
-        localStorage.setItem(
-          "wordOfTheDay",
-          JSON.stringify({ word: result, date: new Date().toISOString() }),
-        );
-      }
-    } catch (error) {
-      console.error("Failed to fetch word of the day:", error);
-      setNotification(
-        "Failed to load Word of the Day. Please try again later.",
-      );
-    } finally {
-      setIsLoadingWord(false);
-    }
-  }, [status, isEnabled]);
-
-  useEffect(() => {
-    loadWordOfTheDay();
-  }, [loadWordOfTheDay]);
+  const { data: wordOfTheDay, isPending: isLoadingWord, refetch: loadWordOfTheDay } = useQuery({
+    queryKey: ["word-of-the-day", user?.id, user?.level],
+    queryFn: () => getWordOfTheDay(),
+    enabled: status === "authenticated" && isEnabled && !!user,
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: untilNextUtcDay,
+  });
 
   const handleStop = useCallback(async () => {
     setNotification(null);
     const result = await stopWordOfTheDay();
     if (result.success) {
       queryClient.invalidateQueries({ queryKey: ["user-settings"] });
-      localStorage.removeItem("wordOfTheDay");
-      setWordOfTheDay(null);
     }
     setNotification(result.message);
   }, [queryClient]);
@@ -98,7 +58,7 @@ const WordOfTheDay = () => {
     const result = await enableWordOfTheDay();
     if (result.success) {
       queryClient.invalidateQueries({ queryKey: ["user-settings"] });
-      // loadWordOfTheDay will be triggered by useEffect when settings query updates
+      queryClient.invalidateQueries({ queryKey: ["word-of-the-day"] });
     }
     setNotification(result.message);
   }, [queryClient]);

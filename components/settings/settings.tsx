@@ -25,8 +25,9 @@ import { DialogClose } from "@radix-ui/react-dialog";
 import { useCurrentUser } from "@/lib/hooks/use-current-user";
 import { Loader2 } from "lucide-react";
 import AlertMessage from "../shared/alert-message";
+import { AIUsage } from "./ai-usage";
 
-const Settings = () => {
+const Settings = ({ initialSection }: { initialSection?: "ai-usage" } = {}) => {
   const { data: user, isLoading } = useCurrentUser();
   const queryClient = useQueryClient();
   const [state, action, isPending] = useActionState(
@@ -80,7 +81,7 @@ const Settings = () => {
       <FormProvider {...methods}>
         <form onSubmit={methods.handleSubmit(onSubmit)} className="">
           <Tabs
-            defaultValue="learning-preferences"
+            defaultValue={initialSection ?? "learning-preferences"}
             orientation="vertical"
             className="flex-row gap-6 hidden md:flex"
           >
@@ -115,6 +116,7 @@ const Settings = () => {
               >
                 Notifications
               </TabsTrigger>
+              <TabsTrigger value="ai-usage" className="justify-start px-4 py-2 data-[state=active]:bg-muted">AI Usage</TabsTrigger>
             </TabsList>
             <div className="flex-1 flex flex-col gap-2 custom-scrollbar-y h-[70vh] custom-scrollbar-y">
               <AlertMessage data={state} />
@@ -148,11 +150,13 @@ const Settings = () => {
               >
                 <Notifications />
               </TabsContent>
+              <TabsContent value="ai-usage" className="m-0"><AIUsage /></TabsContent>
             </div>
           </Tabs>
           <Accordion
             type="single"
             collapsible
+            defaultValue={initialSection}
             className="w-full block md:hidden h-[70vh] overflow-y-auto no-scrollbar"
           >
             <AccordionItem value="learning-preferences">
@@ -184,6 +188,10 @@ const Settings = () => {
               <AccordionContent>
                 <Notifications />
               </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="ai-usage">
+              <AccordionTrigger>AI Usage</AccordionTrigger>
+              <AccordionContent><AIUsage /></AccordionContent>
             </AccordionItem>
           </Accordion>
 
